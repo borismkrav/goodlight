@@ -1,0 +1,962 @@
+@import "tailwindcss";
+
+/* The app's theme: every color, font, text size, icon size, shadow and blur a
+   screen uses comes from a token in this block. A token is a named value, and
+   Tailwind turns each one into classes such as bg-surface-container,
+   text-body-md or shadow-glow-md. Code never writes a hex color, an rgba()
+   value or a pixel text size of its own, so changing a token here changes
+   every screen. The values in this block are the dark theme; the light theme
+   block after it gives each color token a second value.
+
+   Colors and spacing come from the Stitch project "Photo Shoot Planner Web
+   App". Color class names such as bg-surface-container match that project, so
+   a later screen can reuse the same tokens. The type scale below is Material
+   Design 3, not Stitch's: a Stitch screen that uses text-caption or
+   text-headline-xl must be mapped to these roles when it is brought in.
+
+   `static` makes Tailwind write every token into the page as a CSS variable,
+   even one no class uses. Canvas drawings and inline styles read tokens by
+   variable name (see `themeColor.ts`), and Tailwind cannot see those reads. */
+@theme static {
+  /* Tailwind's own breakpoints (sm to 2xl), corner radii (rounded-md and so
+     on), shadow sizes (shadow-lg and so on) and easing curves (ease-out and
+     so on) are removed, so only the scales below exist: the window-* and
+     page-* widths, rounded-shape-*, shadow-raised, shadow-floating,
+     shadow-overlay and ease-standard, ease-emphasized. A class from the old
+     scale then fails `npm run lint` and also does nothing, instead of
+     silently bringing back a size that is not on the scale. */
+  --breakpoint-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+  --ease-*: initial;
+
+  /* The fonts a person can pick on the Appearance settings page, one token
+     each, so the font picker can draw each choice in its own font
+     (font-inter, font-system, ...). Every font but system is a web font
+     loaded in index.html. The first group are plain sans-serif fonts; the
+     rest each have a clearly different look and stay easy to read. */
+  --font-geist: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-inter: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-ibm-plex-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-atkinson-hyperlegible: "Atkinson Hyperlegible Next", ui-sans-serif, system-ui, sans-serif;
+  --font-space-grotesk: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-lexend: "Lexend", ui-sans-serif, system-ui, sans-serif;
+  --font-nunito: "Nunito", ui-sans-serif, system-ui, sans-serif;
+  --font-quicksand: "Quicksand", ui-sans-serif, system-ui, sans-serif;
+  --font-josefin-sans: "Josefin Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-bricolage-grotesque: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+  --font-dm-mono: "DM Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-geist-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-playfair-display: "Playfair Display", ui-serif, Georgia, serif;
+  --font-fraunces: "Fraunces", ui-serif, Georgia, serif;
+  --font-lora: "Lora", ui-serif, Georgia, serif;
+  --font-roboto-slab: "Roboto Slab", ui-serif, Georgia, serif;
+  --font-shantell-sans: "Shantell Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-playpen-sans: "Playpen Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-caveat: "Caveat", cursive;
+  --font-system: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* The font every page's text is drawn in. It is Nunito, the app's
+     default font, until a `data-font` rule below points it at the font the
+     person picked. */
+  --font-sans: var(--font-nunito);
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  /* The icon font. `MaterialIcon` draws each icon as a glyph of this font. */
+  --font-icon: "Material Symbols Outlined";
+
+  --color-on-primary-container: #643f00;
+  --color-surface: #131317;
+  --color-outline-variant: #524434;
+  --color-primary-fixed-dim: #ffb957;
+  --color-tertiary: #5eeaa6;
+  --color-secondary: #fbbc44;
+  --color-surface-container-low: #1b1b1f;
+  --color-primary: #ffc77f;
+  --color-error-container: #93000a;
+  --color-on-surface: #e4e1e7;
+  --color-surface-tint: #ffb957;
+  --color-surface-bright: #39393d;
+  --color-primary-container: #f5a524;
+  --color-primary-fixed: #ffddb5;
+  --color-on-surface-variant: #d7c3ae;
+  --color-error: #ffb4ab;
+  --color-surface-container-highest: #353439;
+  --color-surface-container-lowest: #0e0e12;
+  --color-outline: #b2a595;
+  --color-surface-variant: #353439;
+  --color-on-error-container: #ffdad6;
+  --color-on-primary: #462b00;
+  --color-on-error: #690005;
+  --color-background: #131317;
+  --color-surface-container-high: #2a292e;
+  --color-surface-container: #1f1f23;
+  /* The Material Design 3 role for the dark layer behind a dialog. */
+  --color-scrim: #000000;
+
+  /* Colors with no Material Design 3 role. Each one has a single job, named
+     in the token, so a light theme can decide its value on its own. */
+  /* Text and lines drawn over a photo or a thumbnail tile, which stay dark
+     in every theme, so this stays white. */
+  --color-on-photo: #ffffff;
+  /* A step that waits for the person, such as the "Needs answer" chip, and
+     the cloud cover line in the weather chart. */
+  --color-info: #5eb1ff;
+  /* The Reset to default button on the Appearance page, and the text on it.
+     A person can choose colors that make the app hard to read, so this one
+     button must stay readable whatever they chose. The palette built from a
+     person's colors (`buildThemeColorsCss.ts`) never sets these two, so the
+     button keeps a light fill on the dark theme and a dark fill on the light
+     one, the highest contrast either page can have. */
+  --color-recovery: #e4e1e7;
+  --color-on-recovery: #131317;
+  /* The sun chart: one color per phase of the day, and the sunrise and
+     sunset markers. Golden hour uses primary-container. */
+  /* Light enough for 4.5:1 as the blue hour label on its own 15% tint. */
+  --color-chart-blue-hour: #a5adfa;
+  --color-chart-daylight: #fde047;
+  --color-chart-night: #94a3b8;
+  --color-chart-sun-event: #f97316;
+  --color-chart-precipitation: #22d3ee;
+  /* The gradient tiles that stand in for a location photo. */
+  --color-thumbnail-plum: #5c2a4a;
+  --color-thumbnail-teal: #0f766e;
+  --color-thumbnail-rose: #9f1239;
+  /* The champagne-gold border drawn by `MetallicSweepBorder`, and the
+     bright band that sweeps over it. */
+  --color-metallic-light: #efe6b8;
+  --color-metallic-soft: #dccf94;
+  --color-metallic-mid: #b5a76a;
+  --color-metallic-dark: #8a7d4a;
+  --color-metallic-shine: #ffffff;
+
+  /* Amber glows around a selected or primary element. A thin amber outline
+     is not a shadow: it uses ring-1 ring-primary-container/25 instead. */
+  --shadow-glow-sm: 0 0 12px color-mix(in srgb, var(--color-primary-container) 35%, transparent);
+  --shadow-glow-md: 0 0 24px -2px color-mix(in srgb, var(--color-primary-container) 18%, transparent);
+  --shadow-glow-lg: 0 0 32px -4px color-mix(in srgb, var(--color-primary-container) 22%, transparent);
+
+  /* A faint blur that softens a placeholder drawing behind real content. */
+  --blur-2xs: 1px;
+
+  /* Layout grid. Page sections sit on a grid of 4, 8 or 12 equal columns
+     (the Material Design 3 window size classes, see the page-* variants
+     after this block). `layout-grid` is the class that draws it, and the
+     gutter is the space between two columns. The compact gutter is used
+     with 4 columns, and the regular gutter with 8 and 12 columns. The same
+     regular gutter is the gap between stacked page sections. */
+  --spacing-layout-gutter-compact: 1rem;
+  --spacing-layout-gutter: 1.5rem;
+
+  /* The space between the window edge and the page content. It is 16px here
+     and grows to 24px and 32px at the window widths set in the `:root`
+     rules after this block; the `window-*` breakpoints below match them. */
+  --spacing-layout-margin: 1rem;
+
+  /* The window width classes. A class is the width at which the layout
+     changes: compact below 600px, then medium, expanded, large and xlarge.
+     Each token becomes a `window-<name>:` variant that reads the browser
+     window. Only the frames around a page (sidebar, drawer, settings and
+     onboarding layouts) use it. Page content uses the `page-<name>:`
+     variants instead, because the sidebar and the session drawer take width
+     from the page and the window is then wider than the room it has. */
+  --breakpoint-window-medium: 37.5rem; /* 600px */
+  --breakpoint-window-expanded: 52.5rem; /* 840px */
+  --breakpoint-window-large: 75rem; /* 1200px */
+  --breakpoint-window-xlarge: 100rem; /* 1600px */
+
+  /* Named page widths: `max-w-page` caps Plans, Plan and Gear, `max-w-page-narrow`
+     caps settings and the onboarding skill step, and `max-w-reading` caps a
+     centered column of text. */
+  --container-page: 80rem; /* 1280px */
+  --container-page-narrow: 64rem; /* 1024px */
+  --container-reading: 48rem; /* 768px */
+
+  /* Control heights. Buttons, inputs, selects and toggles use one of these
+     three, so a row of mixed controls lines up: `h-control-md`,
+     `size-control-sm`. sm is for icon buttons in a dense row, md is the
+     default, lg is for a main call to action. */
+  --spacing-control-sm: 2rem; /* 32px */
+  --spacing-control-md: 2.5rem; /* 40px */
+  --spacing-control-lg: 3rem; /* 48px */
+
+  /* The height of the plan's tab bar. It is fixed so a row that sticks under
+     the bar while the page scrolls can use `top-plan-section-bar` and sit
+     exactly against it. */
+  --spacing-plan-section-bar: 3rem; /* 48px */
+
+  /* The width of the list of sessions inside the session drawer. `SessionDrawer.tsx`
+     subtracts it (`SESSION_LIST_RAIL_WIDTH_PIXELS`) to decide whether the open
+     session still has room beside the list, so change both together. */
+  --spacing-session-list-rail: 14rem; /* 224px */
+
+  /* The height of the photo on the PDF cover. It is fixed and about a
+     quarter of the page, so the facts and notes get most of the page. */
+  --spacing-print-cover-photo: 15rem; /* 2.5in */
+
+  /* Corner radius: the Material Design 3 shape steps. xs is for badges and
+     the segment inside a toggle; sm for buttons, inputs and menu rows; md
+     for cards and menus; lg for dialogs, the session composer and drawers; xl
+     for the largest surfaces. A pill or a circle is `rounded-full`. */
+  --radius-shape-xs: 0.25rem; /* 4px */
+  --radius-shape-sm: 0.5rem; /* 8px */
+  --radius-shape-md: 0.75rem; /* 12px */
+  --radius-shape-lg: 1rem; /* 16px */
+  --radius-shape-xl: 1.75rem; /* 28px */
+
+  /* Layers: which element draws on top when two overlap. Each one is a
+     number a `layer-<name>` class turns into a z-index, so the order of
+     everything that floats is in this list and a new element never needs a
+     number of its own. base is for a background drawing, such as a canvas or
+     the cursor glow, and raised is for content that sits above its
+     neighbor inside one component. A menu is above a dialog so a dropdown
+     opened inside a dialog is not hidden by it. */
+  --layer-base: 0;
+  --layer-raised: 10;
+  --layer-sticky: 20;
+  --layer-drawer: 30;
+  --layer-sidebar: 40;
+  --layer-dialog: 50;
+  --layer-menu: 60;
+  --layer-snackbar: 70;
+  --layer-tooltip: 80;
+
+  /* Elevation: the shadow of a surface that sits above the page. The colors
+     come from the scrim token, which is black in both themes. raised is a
+     card, floating is a menu or a tooltip, overlay is a dialog or a panel
+     that slides over the page. These are Material Design 3 levels 1, 2
+     and 3. The amber glows above are separate and mark a selected element. */
+  --shadow-raised:
+    0 1px 2px color-mix(in srgb, var(--color-scrim) 30%, transparent),
+    0 1px 3px 1px color-mix(in srgb, var(--color-scrim) 15%, transparent);
+  --shadow-floating:
+    0 1px 2px color-mix(in srgb, var(--color-scrim) 30%, transparent),
+    0 2px 6px 2px color-mix(in srgb, var(--color-scrim) 15%, transparent);
+  --shadow-overlay:
+    0 1px 3px color-mix(in srgb, var(--color-scrim) 30%, transparent),
+    0 4px 8px 3px color-mix(in srgb, var(--color-scrim) 15%, transparent);
+
+  /* Motion: how long a change takes and how it speeds up and slows down.
+     `duration-short`, `duration-medium` and `duration-long` set a CSS
+     transition; `ease-standard` and `ease-emphasized` set its curve.
+     `src/motionTokens.ts` holds the same numbers for code that animates
+     with the `motion` library, and `scripts/checkDesignScales.mjs` fails
+     when the two lists differ. long is the speed of the side panels. */
+  --duration-short: 150ms;
+  --duration-medium: 250ms;
+  --duration-long: 350ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-emphasized: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* Type scale: the Material Design 3 roles (display, headline, title, body,
+     label; each large, medium, small), with Google's sizes and line heights.
+     Sizes are in rem, so text grows when the reader raises the browser's
+     default font size (1rem is 16px by default). Weights and letter-spacing
+     keep this app's look: semibold, tight headlines and regular body text.
+     Text on a page uses one of these classes, such as text-body-md, never a
+     pixel size like text-[11px]. body-lg is reading text and body-md is the
+     default UI text. label-sm (11px) is part of the standard but unused, so
+     no page text is smaller than 12px. Chart labels and icons have their own
+     scales after this one. */
+  --text-display-lg: 3.5625rem; /* 57px */
+  --text-display-lg--line-height: 4rem;
+  --text-display-lg--letter-spacing: -0.03em;
+  --text-display-lg--font-weight: 600;
+
+  --text-display-md: 2.8125rem; /* 45px */
+  --text-display-md--line-height: 3.25rem;
+  --text-display-md--letter-spacing: -0.03em;
+  --text-display-md--font-weight: 600;
+
+  --text-display-sm: 2.25rem; /* 36px */
+  --text-display-sm--line-height: 2.75rem;
+  --text-display-sm--letter-spacing: -0.03em;
+  --text-display-sm--font-weight: 600;
+
+  --text-headline-lg: 2rem; /* 32px */
+  --text-headline-lg--line-height: 2.5rem;
+  --text-headline-lg--letter-spacing: -0.025em;
+  --text-headline-lg--font-weight: 600;
+
+  --text-headline-md: 1.75rem; /* 28px */
+  --text-headline-md--line-height: 2.25rem;
+  --text-headline-md--letter-spacing: -0.025em;
+  --text-headline-md--font-weight: 600;
+
+  --text-headline-sm: 1.5rem; /* 24px */
+  --text-headline-sm--line-height: 2rem;
+  --text-headline-sm--letter-spacing: -0.02em;
+  --text-headline-sm--font-weight: 600;
+
+  --text-title-lg: 1.375rem; /* 22px */
+  --text-title-lg--line-height: 1.75rem;
+  --text-title-lg--letter-spacing: -0.015em;
+  --text-title-lg--font-weight: 500;
+
+  --text-title-md: 1rem; /* 16px */
+  --text-title-md--line-height: 1.5rem;
+  --text-title-md--letter-spacing: -0.01em;
+  --text-title-md--font-weight: 500;
+
+  --text-title-sm: 0.875rem; /* 14px */
+  --text-title-sm--line-height: 1.25rem;
+  --text-title-sm--letter-spacing: 0em;
+  --text-title-sm--font-weight: 500;
+
+  --text-body-lg: 1rem; /* 16px */
+  --text-body-lg--line-height: 1.5rem;
+  --text-body-lg--letter-spacing: -0.005em;
+  --text-body-lg--font-weight: 400;
+
+  --text-body-md: 0.875rem; /* 14px */
+  --text-body-md--line-height: 1.25rem;
+  --text-body-md--letter-spacing: 0em;
+  --text-body-md--font-weight: 400;
+
+  --text-body-sm: 0.75rem; /* 12px */
+  --text-body-sm--line-height: 1rem;
+  --text-body-sm--letter-spacing: 0.01em;
+  --text-body-sm--font-weight: 400;
+
+  --text-label-lg: 0.875rem; /* 14px */
+  --text-label-lg--line-height: 1.25rem;
+  --text-label-lg--letter-spacing: 0em;
+  --text-label-lg--font-weight: 500;
+
+  --text-label-md: 0.75rem; /* 12px */
+  --text-label-md--line-height: 1rem;
+  --text-label-md--letter-spacing: 0.01em;
+  --text-label-md--font-weight: 500;
+
+  --text-label-sm: 0.6875rem; /* 11px */
+  --text-label-sm--line-height: 1rem;
+  --text-label-sm--letter-spacing: 0.02em;
+  --text-label-sm--font-weight: 500;
+
+  /* Chart labels: text inside a chart's SVG. The size is in the chart's own
+     drawing units, so a label grows and shrinks with the chart. */
+  --text-chart-sm: 10px;
+  --text-chart-md: 12px;
+
+  /* Icon sizes. `MaterialIcon` takes one of these five through its `size`
+     prop, so the whole app uses five icon sizes, not one per button. Sizes
+     are in rem, so icons grow with the text when the reader raises the
+     browser's default font size. md is the default for buttons and rows. */
+  --text-icon-xs: 0.875rem; /* 14px */
+  --text-icon-xs--line-height: 1;
+  --text-icon-sm: 1rem; /* 16px */
+  --text-icon-sm--line-height: 1;
+  --text-icon-md: 1.125rem; /* 18px */
+  --text-icon-md--line-height: 1;
+  --text-icon-lg: 1.5rem; /* 24px */
+  --text-icon-lg--line-height: 1;
+  --text-icon-xl: 2rem; /* 32px */
+  --text-icon-xl--line-height: 1;
+}
+
+/* Page width classes. A page is laid out by the width of the page column
+   (the element marked `@container/page`, which is the capped wrapper that
+   `PAGE_CONTENT_WIDTH_CLASS_NAME` and the settings and onboarding frames
+   put around the page), not by the browser window. The window is wider
+   than the page whenever the sidebar or the session drawer is open, so a
+   window rule would pick 12 columns for a page that has room for 8.
+
+   `page-medium:` applies from 600px of page width, `page-expanded:` from
+   840px, `page-large:` from 1200px and `page-xlarge:` from 1600px. They are
+   written in order, smallest first, so a wider rule wins over a narrower
+   one. A container query cannot read a CSS variable, so the widths are
+   written out here and match the `--breakpoint-window-*` tokens above. */
+@custom-variant page-medium {
+  @container page (width >= 37.5rem) {
+    @slot;
+  }
+}
+
+@custom-variant page-expanded {
+  @container page (width >= 52.5rem) {
+    @slot;
+  }
+}
+
+@custom-variant page-large {
+  @container page (width >= 75rem) {
+    @slot;
+  }
+}
+
+@custom-variant page-xlarge {
+  @container page (width >= 100rem) {
+    @slot;
+  }
+}
+
+/* The 4, 8 and 12 column grid for the sections of a page. It has 4 columns
+   in a compact page, 8 from 600px and 12 from 840px, with the gutter set in
+   `@theme`. A child chooses how many columns it takes with `col-span-<n>`:
+   `col-span-4` is the whole row on 4 columns, half on 8 and a third on 12,
+   so one class gives 1, 2 or 3 cards per row without a breakpoint.
+
+   The grid reads the width of the nearest `@container/page` above it, so it
+   must sit inside one; without it the grid stays at 4 columns. Use it for
+   the sections of a page. A grid inside one card, such as a row of weather
+   tiles, uses a plain `grid-cols-<n>` instead. */
+@utility layout-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--spacing-layout-gutter-compact);
+
+  @container page (width >= 37.5rem) {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: var(--spacing-layout-gutter);
+  }
+
+  @container page (width >= 52.5rem) {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+  }
+}
+
+/* `layer-menu`, `layer-dialog` and the rest: the z-index of a layer named in
+   `@theme`. */
+@utility layer-* {
+  z-index: --value(--layer-*);
+}
+
+/* The small uppercase label that names a group of fields or a column, such as
+   "Role", "Start Time" or a weekday. It is the `label-md` role, which already
+   carries its own weight, with wider letter spacing and the muted text color. */
+@utility eyebrow-label {
+  @apply text-label-md tracking-wider text-outline uppercase;
+}
+
+/* The tallest the profile picker card on the landing page may be: half the
+   screen, so the heading above it stays in view and the list inside it scrolls
+   while its "New Profile" link stays on screen. `svh` is the screen height with
+   a phone's browser bars counted as open. */
+@utility max-h-profile-picker {
+  max-height: 50svh;
+}
+
+/* CSS transition durations from `@theme`. They also set `--tw-duration`,
+   the variable Tailwind's own `transition` classes read, so
+   `transition-colors duration-short` works. */
+@utility duration-short {
+  --tw-duration: var(--duration-short);
+  transition-duration: var(--duration-short);
+}
+
+@utility duration-medium {
+  --tw-duration: var(--duration-medium);
+  transition-duration: var(--duration-medium);
+}
+
+@utility duration-long {
+  --tw-duration: var(--duration-long);
+  transition-duration: var(--duration-long);
+}
+
+/* The square-bracket cursors for the edges of a block on the Shoot Day chart.
+   `[` is the cursor over a block's start edge and `]` over its end edge, so the
+   shape says which edge a press will drag. A cursor image cannot read `var()`
+   or the theme, and it is drawn over amber, grey and blue blocks in both
+   themes, so each bracket is white with a black outline to stay visible on
+   all of them. The hotspot (the pixel that counts as the pointer position) is
+   the middle of the bracket's vertical line. `ew-resize` is the fallback if
+   the image does not load. `--cursor-linked-resize` is two triangles pointing
+   apart, drawn the same way, with its hotspot in the gap between them. */
+:root {
+  --cursor-trim-start: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' fill='none' stroke-linecap='round' stroke-linejoin='round'><path d='M17 3H8v18h9' stroke='black' stroke-width='5'/><path d='M17 3H8v18h9' stroke='white' stroke-width='2.5'/></svg>") 8 12, ew-resize;
+  --cursor-linked-resize: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' fill='white' stroke='black' stroke-width='1.5' stroke-linejoin='round'><path d='M10 5L2 12l8 7z'/><path d='M14 5l8 7-8 7z'/></svg>") 12 12, ew-resize;
+  --cursor-trim-end: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' fill='none' stroke-linecap='round' stroke-linejoin='round'><path d='M7 3h9v18H7' stroke='black' stroke-width='5'/><path d='M7 3h9v18H7' stroke='white' stroke-width='2.5'/></svg>") 16 12, ew-resize;
+}
+
+@utility cursor-trim-start {
+  cursor: var(--cursor-trim-start);
+}
+
+@utility cursor-trim-end {
+  cursor: var(--cursor-trim-end);
+}
+
+/* While an edge is being dragged, `useScheduleDrag` sets
+   `data-schedule-resize` on `<body>`. The bracket then stays under the pointer
+   everywhere on the page, because the pointer leaves the narrow edge as soon
+   as the drag starts and every element it crosses has a cursor of its own. */
+body[data-schedule-resize="start"],
+body[data-schedule-resize="start"] * {
+  cursor: var(--cursor-trim-start) !important;
+}
+
+body[data-schedule-resize="end"],
+body[data-schedule-resize="end"] * {
+  cursor: var(--cursor-trim-end) !important;
+}
+
+/* A linked resize (Command held, with a touching shot to move) drags a border that
+   two blocks share, so the cursor is two triangles pointing apart, one for each
+   block. `TimelineTab` sets `data-schedule-linked` while the linked resize is
+   previewed. This rule comes after the two above and has the same weight, so it
+   wins over the bracket. */
+body[data-schedule-linked],
+body[data-schedule-linked] * {
+  cursor: var(--cursor-linked-resize) !important;
+}
+
+/* The space between the window edge and the page content grows with the
+   window: 16px in `@theme`, then 24px and 32px. These rules sit after the
+   theme block, so they win over its 16px. The widths match the
+   `--breakpoint-window-*` tokens. */
+@media (width >= 37.5rem) {
+  :root {
+    --spacing-layout-margin: 1.5rem;
+  }
+}
+
+@media (width >= 52.5rem) {
+  :root {
+    --spacing-layout-margin: 2rem;
+  }
+}
+
+/* A touch screen needs a target of at least 48px to tap, and many icon
+   buttons are 20 to 36px. `Button` has this class. On a touch screen (a
+   "coarse" pointer) it puts an invisible 48px square around the button's
+   center, and a tap on that square counts as a tap on the button. The button
+   looks the same, and a mouse is not affected: nothing here applies unless
+   the pointer is coarse. It is in the components layer so a position class
+   such as `absolute` on a button still wins over `position: relative`. */
+@layer components {
+  @media (pointer: coarse) {
+    .touch-target {
+      position: relative;
+    }
+
+    .touch-target::after {
+      content: "";
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: max(100%, var(--spacing-control-lg));
+      height: max(100%, var(--spacing-control-lg));
+      transform: translate(-50%, -50%);
+    }
+  }
+}
+
+/* A person who asked their operating system for reduced motion gets CSS
+   transitions that finish at once, so a hover or a panel never slides. The
+   `motion` library animations are handled by `MotionConfig` in `App.tsx`.
+   Looping animations such as a loading spinner are left alone, because
+   stopping one would hide that something is loading. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* In Windows High Contrast ("forced colors") the browser replaces the page's
+   colors with system colors, so the amber underline that marks the selected
+   plan tab and session tab disappears. The selected tab gets the system highlight
+   color and an underlined label instead, which does not depend on a color. */
+@media (forced-colors: active) {
+  nav[aria-label="Plan sections"] a[aria-current="page"],
+  [role="tab"][aria-selected="true"] {
+    border-bottom-color: Highlight;
+    text-decoration: underline;
+    text-decoration-thickness: 0.125rem;
+    text-underline-offset: 0.25rem;
+  }
+
+  nav[aria-label="Plan sections"] a:not([aria-current="page"]),
+  [role="tab"][aria-selected="false"] {
+    border-bottom-color: Canvas;
+  }
+}
+
+/* The dark theme is the default: the token values in `@theme` above.
+   `color-scheme` tells the browser to draw its own parts, such as form
+   controls and the page scrollbar, in the matching colors. */
+:root {
+  color-scheme: dark;
+}
+
+/* The light theme, switched on by `data-theme="light"` on the <html> element.
+   `useAppliedThemePreference` sets that attribute from the theme the person
+   picked on the personal settings page, on every page that belongs to a
+   person; the landing and onboarding pages set it to dark, so they stay dark.
+   It replaces only the color tokens; sizes, fonts and shadows stay the same,
+   and the glows follow because they are built from primary-container.
+
+   The values come from the same Material Design 3 color families as the dark
+   ones, so each role keeps its job: the amber seed #f5a524 for primary, an
+   amber family for secondary, a green family for tertiary, and a cool grey
+   for the surfaces. Light surfaces are near white and the text roles are
+   dark. The colors with no Material role keep their hue and get darker so
+   they stay readable on a white page. Tiles, photos, the scrim and the
+   metallic border look the same in both themes, so their tokens are not
+   repeated here.
+
+   A person can also choose their own primary, secondary, tertiary and
+   neutral colors. `useAppliedThemeColors` then adds a `<style>` element with
+   a second set of values for the roles that belong to those colors, written
+   as `html:root` and `html:root[data-theme="light"]` so they win over the
+   two blocks in this file. A role whose color was not chosen, and every role
+   that carries a meaning (error, info, the chart colors, the colors over
+   photos, recovery), keeps the value written here.
+
+   The selector `:root[data-theme="light"]` is more specific than the `:root`
+   that `@theme` writes to, so these values win whenever the attribute is set. */
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --color-on-primary-container: #643f00;
+  --color-surface: #fcf8fe;
+  --color-outline-variant: #d7c3ae;
+  --color-primary-fixed-dim: #ffb957;
+  --color-tertiary: #006c45;
+  --color-secondary: #7d5700;
+  --color-surface-container-low: #f6f2f8;
+  --color-primary: #835400;
+  --color-error-container: #ffdad6;
+  --color-on-surface: #1b1b1f;
+  --color-surface-tint: #835400;
+  --color-surface-bright: #fcf8fe;
+  --color-primary-container: #f5a524;
+  --color-primary-fixed: #ffddb5;
+  --color-on-surface-variant: #524434;
+  /* Darker than Material's #ba1a1a, so error text on its own 15% tint (the Failed
+     chip) reaches 4.5:1. */
+  --color-error: #b11919;
+  --color-surface-container-highest: #e4e1e7;
+  --color-surface-container-lowest: #ffffff;
+  --color-outline: #6a5d4e;
+  --color-surface-variant: #e4e1e7;
+  --color-on-error-container: #93000a;
+  --color-on-primary: #ffffff;
+  --color-on-error: #ffffff;
+  --color-background: #fcf8fe;
+  --color-surface-container-high: #eae7ec;
+  --color-surface-container: #f0edf2;
+
+  /* Dark enough for 4.5:1 on its own 15% tint (the scouting chip, a travel block). */
+  --color-info: #005d97;
+  --color-recovery: #1b1b1f;
+  --color-on-recovery: #fcf8fe;
+  /* Each dark enough for 4.5:1 as the light zone's label on its own 15% tint. */
+  --color-chart-blue-hour: #454ea3;
+  --color-chart-daylight: #6f5f00;
+  --color-chart-night: #546172;
+  --color-chart-sun-event: #b14c00;
+  --color-chart-precipitation: #0e7490;
+}
+
+/* The font a person picked, switched on by `data-font` on the <html>
+   element. `useAppliedFontPreference` sets that attribute from the person's
+   `font_preference`, on every page that belongs to a person; the landing and
+   onboarding pages set it to nunito. Each rule points `--font-sans` at one of
+   the font tokens in `@theme`, and the body and every font-sans class read
+   `--font-sans`, so all page text changes at once. Nunito needs no rule
+   because it is the value `@theme` already gives. font-mono and the icon
+   font have their own tokens, so readouts stay monospace and icons stay
+   icons. */
+:root[data-font="geist"] {
+  --font-sans: var(--font-geist);
+}
+
+:root[data-font="inter"] {
+  --font-sans: var(--font-inter);
+}
+
+:root[data-font="ibm_plex_sans"] {
+  --font-sans: var(--font-ibm-plex-sans);
+}
+
+:root[data-font="atkinson_hyperlegible"] {
+  --font-sans: var(--font-atkinson-hyperlegible);
+}
+
+:root[data-font="space_grotesk"] {
+  --font-sans: var(--font-space-grotesk);
+}
+
+:root[data-font="lexend"] {
+  --font-sans: var(--font-lexend);
+}
+
+:root[data-font="quicksand"] {
+  --font-sans: var(--font-quicksand);
+}
+
+:root[data-font="bricolage_grotesque"] {
+  --font-sans: var(--font-bricolage-grotesque);
+}
+
+:root[data-font="dm_mono"] {
+  --font-sans: var(--font-dm-mono);
+}
+
+:root[data-font="geist_mono"] {
+  --font-sans: var(--font-geist-mono);
+}
+
+:root[data-font="josefin_sans"] {
+  --font-sans: var(--font-josefin-sans);
+}
+
+:root[data-font="playfair_display"] {
+  --font-sans: var(--font-playfair-display);
+}
+
+:root[data-font="fraunces"] {
+  --font-sans: var(--font-fraunces);
+}
+
+:root[data-font="lora"] {
+  --font-sans: var(--font-lora);
+}
+
+:root[data-font="roboto_slab"] {
+  --font-sans: var(--font-roboto-slab);
+}
+
+:root[data-font="shantell_sans"] {
+  --font-sans: var(--font-shantell-sans);
+}
+
+:root[data-font="playpen_sans"] {
+  --font-sans: var(--font-playpen-sans);
+}
+
+:root[data-font="caveat"] {
+  --font-sans: var(--font-caveat);
+}
+
+:root[data-font="system"] {
+  --font-sans: var(--font-system);
+}
+
+/* The page transition fades each screen to zero opacity, so the body
+   background is what the visitor sees between two screens. It uses the
+   page color, surface-container-lowest, so that moment matches the theme
+   instead of flashing the browser's default white or black. */
+body {
+  margin: 0;
+  background-color: var(--color-surface-container-lowest);
+  font-family: var(--font-sans);
+}
+
+/* The thin golden scrollbar drawn by the `ScrollArea` component. The
+   thumb matches the reply box ring, primary-container at 40% opacity. The
+   track stays transparent so the page shows through. Firefox and Chrome
+   read `scrollbar-width` and `scrollbar-color`; Safari does not read
+   `scrollbar-color` and uses the `::-webkit-scrollbar` rules, so both are
+   kept. Height sizes a sideways scrollbar, such as the one under a chart. */
+.scroll-area {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--color-primary-container) 40%, transparent) transparent;
+}
+
+.scroll-area::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+  background: transparent;
+}
+
+.scroll-area::-webkit-scrollbar-track,
+.scroll-area::-webkit-scrollbar-track-piece,
+.scroll-area::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.scroll-area::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--color-primary-container) 40%, transparent);
+  border-radius: 999px;
+}
+
+/* Fades the edge of a sideways-scrolling row where more content is hidden, so a
+   row of tabs wider than its box does not look cut off by accident.
+   `useHorizontalScrollEdges` adds the class for the edges that hide something.
+   A mask, not a colored gradient on top, so the fade follows the page behind
+   the row in both themes and in every custom color. */
+.scroll-fade-start {
+  mask-image: linear-gradient(to right, transparent, black 2rem);
+}
+
+.scroll-fade-end {
+  mask-image: linear-gradient(to left, transparent, black 2rem);
+}
+
+.scroll-fade-both {
+  mask-image: linear-gradient(to right, transparent, black 2rem, black calc(100% - 2rem), transparent);
+}
+
+/* The phone number field of the contact forms (`ContactAddressInput`) comes
+   from `react-phone-number-input`, whose own stylesheet lays out the flag
+   button and the number field and takes its colors from variables written in
+   hex. These rules point those variables at theme tokens, so the field
+   follows the light theme and the person's chosen colors. The flag is as tall
+   as the `xs` icon size, so it is on the same five-size scale as every other
+   icon, and it is outlined so a white flag stays visible on a light field. */
+.phone-number-input {
+  --PhoneInput-color--focus: var(--color-primary);
+  --PhoneInputCountrySelectArrow-color: var(--color-on-surface-variant);
+  --PhoneInputCountrySelectArrow-color--focus: var(--color-primary);
+  --PhoneInputCountrySelect-marginRight: 0.75rem;
+  --PhoneInputCountryFlag-height: var(--text-icon-xs);
+  --PhoneInputCountryFlag-borderColor: color-mix(in srgb, var(--color-outline) 50%, transparent);
+  --PhoneInputCountryFlag-borderColor--focus: var(--color-primary);
+  --PhoneInputCountryFlag-backgroundColor--loading: var(--color-surface-container-high);
+}
+
+/* The icon name is the text inside the span. The font turns that name into a glyph.
+   Body text uses the person's chosen font, so this rule puts the icon font
+   back on the span. */
+.material-symbols-outlined {
+  font-family: var(--font-icon);
+  font-weight: normal;
+  font-style: normal;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  display: inline-block;
+  white-space: nowrap;
+  direction: ltr;
+  /* Google's icon stylesheet sets font-size and line-height to 24px and is
+     not in a Tailwind layer, so a size class on this span cannot win. 1em
+     follows the size class on the parent span from MaterialIcon. */
+  font-size: 1em !important;
+  line-height: 1 !important;
+  font-variation-settings:
+    "FILL" 0,
+    "wght" 400,
+    "GRAD" 0,
+    "opsz" 24;
+}
+
+/* The checklist items of a note. Lexical marks a checklist item with a class
+   for its state and draws nothing for the box, so the box is drawn here with
+   `::before`, and the check mark with `::after`. The item has no list marker,
+   and its text leaves room on the left for the box. Colors are tokens, so the
+   light theme gets its own values. */
+.plan-note-checklist-item {
+  position: relative;
+  list-style: none;
+  padding-left: 1.75rem;
+}
+
+.plan-note-checklist-item::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.25rem;
+  width: 1rem;
+  height: 1rem;
+  cursor: pointer;
+  border: 1px solid var(--color-outline);
+  border-radius: var(--radius-shape-xs);
+  background-color: transparent;
+}
+
+/* The round color swatch on the Appearance page. The browser draws a
+   `<input type="color">` as a small rectangle with a border; these rules strip
+   that so the input is one filled circle, the same in every browser. The
+   fill is the input's own `value`, so no color is written here. */
+.theme-color-swatch {
+  appearance: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.theme-color-swatch::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.theme-color-swatch::-webkit-color-swatch {
+  border: 0;
+  border-radius: 9999px;
+}
+
+.theme-color-swatch::-moz-color-swatch {
+  border: 0;
+  border-radius: 9999px;
+}
+
+.plan-note-checklist-item-checked {
+  color: var(--color-outline);
+  text-decoration: line-through;
+}
+
+.plan-note-checklist-item-checked::before {
+  border-color: var(--color-primary-container);
+  background-color: var(--color-primary-container);
+}
+
+.plan-note-checklist-item-checked::after {
+  content: "";
+  position: absolute;
+  left: 0.3125rem;
+  top: 0.4375rem;
+  width: 0.3125rem;
+  height: 0.5625rem;
+  cursor: pointer;
+  border: solid var(--color-on-primary-container);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+/* The pages of a plan's PDF. The server prints the print page
+   (`PlanPrintPage.tsx`) in headless Chromium, and these rules decide the
+   paper: US Letter, the page margins, and a footer with the plan's name on
+   the left and "Page 2 of 9" on the right. The page background is the page
+   color token, so a dark export is dark to the paper's edge instead of a
+   dark box inside white margins. Chromium reads the theme variables inside
+   `@page`, so the footer follows the chosen theme too. The plan's name comes
+   from `--print-footer-label`, which the print page sets on the <html>
+   element. The cover is its own named page, `plan-print-cover`, with no
+   footer. The cover is at least one page tall, so a short cover still puts
+   "Prepared by" at the bottom of the page. A description and notes longer
+   than the page carry the cover onto the next page. These rules
+   also apply when a person prints any app page from the browser, which gets
+   the same paper and colors. */
+@page {
+  size: letter;
+  margin: 0.6in 0.6in 0.75in;
+  background: var(--color-surface-container-lowest);
+
+  @bottom-left {
+    content: var(--print-footer-label, "");
+    font-family: var(--font-sans);
+    font-size: var(--text-label-md);
+    color: var(--color-outline);
+  }
+
+  @bottom-right {
+    content: "Page " counter(page) " of " counter(pages);
+    font-family: var(--font-sans);
+    font-size: var(--text-label-md);
+    color: var(--color-outline);
+  }
+}
+
+@page plan-print-cover {
+  @bottom-left {
+    content: none;
+  }
+
+  @bottom-right {
+    content: none;
+  }
+}
+
+@media print {
+  html {
+    print-color-adjust: exact;
+  }
+
+  .plan-print-cover {
+    page: plan-print-cover;
+    min-height: 9.6in;
+  }
+}

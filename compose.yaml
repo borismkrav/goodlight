@@ -1,0 +1,98 @@
+# Local Postgres plus a one-shot Flyway container that applies the SQL under
+# `database/migrations`.
+#
+# Start the database:
+#   docker compose up -d postgres
+#
+# Apply pending migrations (starts Postgres first if it is not running):
+#   docker compose run --rm flyway migrate
+#
+# Other useful Flyway commands take the same shape:
+#   docker compose run --rm flyway info       # which scripts are applied / pending
+#   docker compose run --rm flyway validate   # applied scripts still match the files
+#
+# `flyway` sits behind a Compose profile so `docker compose up` does not run
+# a migration every time the stack starts. `docker compose run` ignores the
+# profile, so the command above always works.
+#
+# The database user, password, and database name come from `.env` in this
+# directory. Compose replaces each `${NAME}` below with the value from that
+# file before it starts a container, so the credentials are not written into
+# this tracked file. The Python app builds its own connection URL from the
+# same three variables (see `database/database_settings.py`), so changing a
+# value here changes it for Postgres, Flyway, and the app at once.
+#
+# Postgres reads POSTGRES_USER, POSTGRES_PASSWORD, and POSTGRES_DB only when
+# it creates the data volume for the first time. On later starts it reuses
+# the user, password, and database already stored in the volume
+# `goodlight_postgres_data`, so editing `.env` alone does not change them.
+#
+# To change any of the three values:
+#
+#   1. Stop the containers and delete the data volume. The `-v` flag removes
+#      `goodlight_postgres_data`, which deletes every table and row in the
+#      local database. There is no undo; export anything you need first.
+#        docker compose down -v
+#
+#   2. Edit the value in `.env`.
+#
+#   3. Start Postgres. It creates a fresh volume and reads the new values.
+#        docker compose up -d postgres
+#
+#   4. Re-create the schema, because the volume is empty again.
+#        docker compose run --rm flyway migrate
+#
+#   5. Confirm the new credentials work. `psql` is the Postgres command-line
+#      client; `\q` exits it.
+#        docker compose exec postgres psql -U <new user> -d <new database>
+#
+# If the app still fails to connect after this, check that `.env` has no
+# quotes or trailing spaces around the values and restart the app so it
+# re-reads `.env`.
+# `name` is the Compose project name. Compose puts it in front of every
+# container, network, and volume it creates, so the volume `postgres_data`
+# below is stored in Docker as `goodlight_postgres_data`.
+name: goodlight
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      # Flyway must not connect before Postgres accepts logins. `pg_isready`
+      # returns 0 once the server answers on the socket for this user and db.
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  flyway:
+    image: flyway/flyway:13.12.2-alpine
+    profiles:
+      - migrations
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # Inside the Compose network the database host is the service name
+      # `postgres`, not `localhost`. Flyway is a Java program, so this is a
+      # JDBC URL, a different format from the psycopg URL the Python app builds.
+      FLYWAY_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
+      FLYWAY_USER: ${POSTGRES_USER}
+      FLYWAY_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      # The SQL files and the Flyway settings are mounted read-only. Flyway
+      # never writes to them; it records what it applied in the database
+      # table `flyway_schema_history`.
+      - ./database/migrations:/flyway/sql:ro
+      - ./database/flyway.conf:/flyway/conf/flyway.conf:ro
+
+volumes:
+  postgres_data:

@@ -1,0 +1,10 @@
+// Usage: node smoke.mjs <screenshot.png> <person_id> [base_url]  (run from a folder where playwright-core resolves)
+import { chromium } from "playwright-core"
+const browser = await chromium.launch({ executablePath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", headless: true })
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+await page.addInitScript((personId) => localStorage.setItem("selectedPersonId", personId), process.argv[3])
+const t = Date.now()
+await page.goto(process.argv[4] ?? "http://localhost:5174/", { waitUntil: "networkidle" })
+console.log("loaded ms", Date.now() - t, await page.title(), page.url())
+await page.screenshot({ path: process.argv[2] })
+await browser.close()

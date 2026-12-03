@@ -1,0 +1,46 @@
+
+
+# Editor project files. These stay on disk and out of the published history.
+.cursor/
+.idea/
+
+.env
+.codacy/
+
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+.vscode/
+
+# Local agent notes. These stay on disk and out of the published history.
+instructions.md
+AGENTS.md
+
+
+local/
+
+# Data loaded into a local database by `make testdata`: people, gear, plans and
+# contacts specific to one developer. It never goes into the repository.
+database/local_data/
+
+# Local TODO notes
+todo/
+
+# Local Claude Code rules
+.claude/rules/
+
+# Symlink to the Claude Code plan folder (~/.claude/plans). Plans stay on this machine.
+/claude_plans
+
+# Local OpenAI work. These stay on disk and out of the published history.
+/open_ai_work/
+
+# The QA suites' report for the current run; deleted once its fixes are in.
+.claude/skills/qa-shared/reports/
+
+# Written and deleted by the QA suites for the scratch stack (port 5174, API 8001).
+frontend/vite.scratch.config.ts

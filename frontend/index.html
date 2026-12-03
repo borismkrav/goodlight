@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/app-icon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Paints the person's saved look before the page first draws.
+         The person's theme, font and colors come from the API, which answers
+         after the first paint, so without this script the page would show the
+         built-in dark look for a moment and then change. `RequirePerson`
+         saves the look in `localStorage` (`src/theme/appearanceCache.ts`),
+         and this script reads it back and sets the same two attributes and the
+         same `<style>` element the React hooks set later, so the hooks find the
+         page already correct. The key `appearance:<person id>`, the field names
+         and the style element id must match `appearanceCache.ts` and
+         `themeColorStyle.ts`. The landing page (`/`) and onboarding always use
+         the built-in look, so they are skipped. Any failure, such as blocked
+         storage, leaves the page as it is. -->
+    <script>
+      try {
+        var pathName = window.location.pathname
+        var isScreenWithoutPerson = pathName === "/" || pathName.indexOf("/onboarding") === 0
+        var selectedPersonId = window.localStorage.getItem("selectedPersonId")
+        if (!isScreenWithoutPerson && selectedPersonId) {
+          var cachedText = window.localStorage.getItem("appearance:" + selectedPersonId)
+          var cachedAppearance = cachedText ? JSON.parse(cachedText) : null
+          if (cachedAppearance) {
+            var appliedTheme = cachedAppearance.themePreference
+            if (appliedTheme === "system") {
+              appliedTheme = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"
+            }
+            document.documentElement.dataset.theme = appliedTheme === "light" ? "light" : "dark"
+            document.documentElement.dataset.font = cachedAppearance.fontPreference
+            if (cachedAppearance.themeColorsCss) {
+              var themeColorsStyleElement = document.createElement("style")
+              themeColorsStyleElement.id = "custom-theme-colors"
+              themeColorsStyleElement.textContent = cachedAppearance.themeColorsCss
+              document.head.appendChild(themeColorsStyleElement)
+            }
+          }
+        }
+      } catch (error) {
+        // Nothing to do: the page keeps the built-in look.
+      }
+    </script>
+    <!-- The web fonts a person can pick in their settings. The browser downloads a
+         font file only when text on the page uses that font. -->
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;500;600;700&family=Bricolage+Grotesque:wght@400;500;600;700&family=Caveat:wght@400;500;600;700&family=DM+Mono:wght@400;500&family=Fraunces:wght@400;500;600;700&family=Geist:wght@100..900&family=Geist+Mono:wght@100..900&family=IBM+Plex+Sans:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=Josefin+Sans:wght@400;500;600;700&family=Lexend:wght@400;500;600;700&family=Lora:wght@400;500;600;700&family=Nunito:wght@400;500;600;700&family=Playfair+Display:wght@400;500;600;700&family=Playpen+Sans:wght@400;500;600;700&family=Quicksand:wght@400;500;600;700&family=Roboto+Slab:wght@400;500;600;700&family=Shantell+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+    />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap"
+    />
+    <title>GoodLight</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

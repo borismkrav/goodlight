@@ -1,0 +1,44 @@
+# Python project settings, read by uv (https://docs.astral.sh/uv/).
+#
+# `uv sync` creates `.venv`, installs the packages below at the exact versions
+# recorded in `uv.lock`, and installs the `dev` group as well. `uv lock`
+# re-resolves the versions after a dependency is added or changed.
+#
+# This repository is an application, not a library, so `package = false`
+# tells uv not to build or install the project itself. Code is imported from
+# the repository root (`backend`, `database`), which `pytest.ini` and
+# `uv run` already put on the import path.
+[project]
+name = "goodlight"
+version = "0.1.0"
+requires-python = ">=3.14"
+dependencies = [
+    "anthropic",
+    "aws-bedrock-token-generator",
+    "pydantic",
+    "pydantic-core",
+    "python-dotenv",
+    "fastapi",
+    "starlette",
+    "python-multipart",
+    "uvicorn",
+    "httpx",
+    "astral",
+    "psycopg[binary,pool]",
+    "geopy",
+    "pillow",
+    "timezonefinder",
+    "phonenumbers",
+    "email-validator",
+    "playwright",
+    "pinterest-dl>=1.3.0",
+]
+
+# Tools used only while developing. `uv sync` installs this group by default.
+[dependency-groups]
+dev = [
+    "pytest",
+]
+
+[tool.uv]
+package = false
