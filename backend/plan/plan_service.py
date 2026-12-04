@@ -157,6 +157,13 @@ LOCATION_SEARCH_STAGES = frozenset({"location_scouting", "draft_submitted", "app
 # exchange. `SessionService` asks for a title only while the name is still this.
 NEW_SESSION_NAME = "New Session"
 
+# The refusal when a schedule change names a place the geocoder cannot find.
+# Claude and the person on the Overview tab both read it. The session agent
+# eval sends the same text, so its case grades the refusal production gives.
+PLACE_NOT_FOUND_REFUSAL = (
+    "That place was not found. Name the city or place again."
+)
+
 
 class PlanNotFound(Exception):
     """Raised when no `planner.plan` row has the requested id."""
@@ -1733,9 +1740,7 @@ class PlanService(BaseService):
             or applied_change.locality_id is None
         )
         if place_was_not_resolved:
-            raise ScheduleChangeRejected(
-                detail="That place was not found. Name the city or place again."
-            )
+            raise ScheduleChangeRejected(detail=PLACE_NOT_FOUND_REFUSAL)
         if applied_change.missing_schedule_groups:
             rejection_detail = (
                 "The change would leave these schedule details empty: "

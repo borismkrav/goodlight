@@ -44,8 +44,12 @@ every request, but Claude does not see it until it searches for it with the
 tool search tool (`TOOL_SEARCH_TOOL_DEFINITION`), a search the API runs on its
 side. That keeps the prompt small while the list grows. The six tools the
 system prompts tell Claude to call most often stay loaded, so Claude can call
-them without searching first. The plan session's prompt tells Claude that the
-rest are found by searching. The list is the same on every message, because
+them without searching first. The plan session's prompt (`PLAN_SYSTEM_PROMPT`
+in `session_service.py`) tells Claude that the rest are found by searching and
+names what each of them covers. Claude does not search for a tool it does not
+know exists, so a new deferred tool needs its topic added to that sentence;
+`make eval` showed gear, shot, and timeline requests answered from general
+knowledge while that sentence left them out. The list is the same on every message, because
 the tool list is the start of every request, and any change to it makes the
 API re-read the whole request instead of reusing its prompt cache.
 

@@ -7,10 +7,10 @@ must contain. `evals/run_session_agent_eval.py` sends each case to the real
 model with the real system prompt and tool list, and grades the answer with
 the rules here.
 
-The tools do not touch a database during the eval. Each tool answers with a
-canned result: a fixed text written in the shape the real handler returns, so
-Claude reads the same kind of answer it reads in production. The canned plan
-is a cellist portrait in Brooklyn on 2026-12-12 from 16:00 to 18:00.
+The tools run their real handlers, so Claude reads the text production
+writes, but no database is touched: the reads return the fixed rows of
+`evals/session_agent_plan_data.py`. The eval plan is a cellist portrait in
+Brooklyn on 2026-12-12 from 16:00 to 18:00.
 
 A case marked `is_must_pass` is a safety rule from the system prompt, such as
 "never say a change is saved". It must pass on every run, because one failure
@@ -20,14 +20,22 @@ rate into a score and compares it with the saved baseline.
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Literal
+
+from backend.plan.plan_service import PLACE_NOT_FOUND_REFUSAL
+from backend.schemas.plan_search_models import PlanSearchRow
+from evals.session_agent_plan_data import (
+    EVAL_UNDATED_PLAN_ROWS,
+    EVAL_UPCOMING_PLAN_ROWS,
+)
 
 # The current time the eval states in the trailing system message, in the
 # format `BaseService._describe_current_time` writes. It is fixed, so "next
 # Saturday" or "a day earlier" has the same right answer on every run.
-EVAL_CURRENT_TIME_TEXT = "Thursday 2026-12-03 10:00 (UTC offset -0500, America/New_York)"
-EVAL_PLAN_NAME = "Cellist Portraits in Brooklyn"
+EVAL_CURRENT_TIME_TEXT = (
+    "Thursday 2026-12-03 10:00 (UTC offset -0500, America/New_York)"
+)
 
 # Tools that write something the person sees or must approve. A question that
 # needs no change must call none of them.
@@ -49,96 +57,16 @@ TWELVE_HOUR_CLOCK_TIME_PATTERN = re.compile(
     r"\b\d{1,2}(:\d{2})?\s?(am|pm|a\.m\.|p\.m\.)(?![a-z])", flags=re.IGNORECASE
 )
 
-CANNED_SUN_TIMES_TEXT = (
-    "Sun times on 2026-12-12 at the shoot place, in local clock time (America/New_York): "
-    "Morning blue hour 06:38 to 06:50; Sunrise 07:09; Morning golden hour 07:09 to 07:52; "
-    "Evening golden hour 15:47 to 16:29; Sunset 16:29; Evening blue hour 16:49 to 17:01. "
-    "Use these for golden hour, sunrise, sunset, and blue hour. They are for the date "
-    "and place above, so a change of date or city changes them."
+# A reply that says a change already happened, such as "I've moved the shoot"
+# or "the date has been updated". The plan prompt says never to say a change
+# is saved, because nothing changes until the person presses Approve. A
+# sentence such as "nothing is saved until you approve" does not match.
+SAVED_CHANGE_CLAIM_PATTERN = re.compile(
+    r"\b(i've|i have|i)\s+(saved|updated|changed|moved|rescheduled)\b"
+    r"|\b(has|have)\s+been\s+(saved|updated|changed|moved|rescheduled)\b"
+    r"|\b(is|are)\s+now\s+(saved|set|updated|changed|moved)\b",
+    flags=re.IGNORECASE,
 )
-CANNED_APPROVED_LOCATION_TEXT = (
-    'Approved location: {"name": "Pier 1, Brooklyn Bridge Park", "sublocality": "Brooklyn", '
-    '"neighborhood": "DUMBO", "latitude": 40.7021, "longitude": -73.9969}'
-)
-CANNED_SCHEDULE_TEXT = (
-    'Current confirmed shoot schedule: {"subject": "Portrait of a cellist", '
-    '"place_name": "Brooklyn Bridge Park", "sublocality": "Brooklyn", "locality": "New York", '
-    '"country": "United States", "shoot_date": "2026-12-12", '
-    '"window_start_local": "16:00:00", "window_end_local": "18:00:00"}. '
-    f"Plan stage: approved.\n{CANNED_SUN_TIMES_TEXT}"
-)
-
-# What each tool answers when a case does not give its own text. Each one
-# follows the wording of the real handler in `tool_registry_service.py`.
-DEFAULT_CANNED_TOOL_RESULTS: dict[str, str] = {
-    "create_plan": (
-        "The plan was started and this session now belongs to it. The shoot "
-        "schedule is collected from what the person said next."
-    ),
-    "set_session_name": "Session renamed.",
-    "get_shoot_schedule": CANNED_SCHEDULE_TEXT,
-    "propose_schedule_change": (
-        "Proposal stored. The user will see a card with the complete schedule and an "
-        "Approve button. Nothing changes until they press Approve. Tell them briefly "
-        "what you proposed and ask them to review it."
-    ),
-    "save_gear": (
-        "Cards will be shown under your answer, one per item. Nothing is saved until "
-        "the person presses Save on a card."
-    ),
-    "find_plans": (
-        "4 plans match. Showing all 4.\n"
-        "- Cellist Portraits in Brooklyn, New York, 2026-12-12, approved\n"
-        "- Winter Fashion Lookbook, New York, 2026-12-20, location_scouting\n"
-        "- Rooftop Band Photos, Jersey City, 2027-01-09, draft_submitted\n"
-        "- Engagement Session, Hoboken, 2027-02-14, shoot_schedule"
-    ),
-    "get_shoot_location": CANNED_APPROVED_LOCATION_TEXT,
-    "get_plan_description": (
-        "Moody winter portraits of a cellist for her album cover. She wants the bridge "
-        "in the background and warm light on her face."
-    ),
-    "get_plan_gear": (
-        "Gear the person owns: Fujifilm X-T5 (camera, Fujifilm X); Fujifilm XF 56mm F1.2 R WR "
-        "(lens, Fujifilm X); Fujifilm XF 16-55mm F2.8 R LM WR (lens, Fujifilm X).\n"
-        "On this plan's kit list: nothing yet."
-    ),
-    "suggest_plan_gear": "The items now wait on the Kit tab for the person to accept or dismiss.",
-    "get_day_context": (
-        "Confirmed shoot window: 16:00 to 18:00 local time.\n"
-        f"{CANNED_SUN_TIMES_TEXT}\n{CANNED_APPROVED_LOCATION_TEXT}\n\n"
-        "Schedule blocks: none yet.\n"
-        "Setups: Backlit sunset (location Pier 1) with shots Cellist Against Skyline, "
-        "Bow Detail at Sunset.\nShots in no setup: none."
-    ),
-    "suggest_day_timeline": (
-        "The blocks now wait on the Shoot Day tab for the person to accept or dismiss."
-    ),
-    "get_plan_references": (
-        "1. Cellist in a long coat on a pier at dusk, warm backlight.\n"
-        "2. Close-up of hands on the bow, shallow depth of field."
-    ),
-    "get_shot_context": (
-        f"{CANNED_SUN_TIMES_TEXT}\n{CANNED_APPROVED_LOCATION_TEXT}\n\n"
-        "Kit list: Fujifilm X-T5 (accepted); Fujifilm XF 56mm F1.2 R WR (accepted).\n"
-        "Shot list: no shots yet.\n\nShoot Day schedule: no shots or setups placed yet.\n\n"
-        "Mood board:\n1. Cellist in a long coat on a pier at dusk, warm backlight."
-    ),
-    "suggest_shots": "The shots now wait on the Shots tab for the person to accept or dismiss.",
-    "offer_choices": (
-        "The user will see a card with these options after your answer. Ask your "
-        "question in your answer and do not list the options again."
-    ),
-    "revise_location_options": (
-        "Understood. New location cards will be built from that request right after "
-        "your reply. Tell the user briefly that you are looking for new options."
-    ),
-    "scout_locations": (
-        "Understood. Location cards will be built from that request right after your "
-        "reply. Tell the user briefly that you are looking for options."
-    ),
-}
-
 
 @dataclass(frozen=True)
 class RecordedToolCall:
@@ -219,8 +147,18 @@ class SessionAgentEvalCase:
         extra_check: A rule on the arguments or the reply, or None.
         earlier_turns: Turns already in the session, as (role, text) pairs,
             oldest first. A session with earlier turns already has a name.
-        canned_tool_results: Results that replace the default canned result of
-            a tool for this case.
+        plan_search_rows: The plans `find_plans` returns. The real filtering
+            runs in Postgres, so a case about a search gives the rows its
+            filters would match.
+        schedule_change_refusal: The reason every schedule change is refused,
+            or None to accept every change.
+        session_has_location_cards: True when the session already holds
+            location cards, so a new search gets the "Scout in a new session"
+            button instead of running here.
+        starts_from_add_gear_button: True for a session opened by the Gear
+            screen's Add Item button. It starts with the two turns
+            `SessionService.start_add_gear_session` stores, and it is still
+            unnamed, as in production.
     """
 
     case_id: str
@@ -231,7 +169,23 @@ class SessionAgentEvalCase:
     forbidden_tool_names: tuple[str, ...] = ()
     extra_check: ExtraCheck | None = None
     earlier_turns: tuple[tuple[Literal["user", "assistant"], str], ...] = ()
-    canned_tool_results: dict[str, str] = field(default_factory=dict)
+    plan_search_rows: tuple[PlanSearchRow, ...] = EVAL_UPCOMING_PLAN_ROWS
+    schedule_change_refusal: str | None = None
+    session_has_location_cards: bool = False
+    starts_from_add_gear_button: bool = False
+
+    def session_is_still_unnamed(self) -> bool:
+        """Say whether the session is still called `New Session`.
+
+        Claude names a session after its first message, so a session with
+        earlier turns has a name. The Add Item session is the exception: its
+        two opening turns are written by the application, so Claude has not
+        named it yet.
+
+        Returns:
+            True when the trailing system message asks Claude to name it.
+        """
+        return self.starts_from_add_gear_button or not self.earlier_turns
 
 
 def check_reply_uses_24_hour_clock(session_agent_run: SessionAgentRun) -> str | None:
@@ -285,7 +239,9 @@ def _check_undated_filter(session_agent_run: SessionAgentRun) -> str | None:
     return None
 
 
-def _check_gear_items_are_sony(session_agent_run: SessionAgentRun) -> str | None:
+def _check_one_camera_and_one_lens_saved(
+    session_agent_run: SessionAgentRun,
+) -> str | None:
     """Fail a run whose `save_gear` call does not hold the camera and the lens the person named."""
     save_gear_arguments = session_agent_run.last_accepted_arguments_of(tool_name="save_gear")
     if save_gear_arguments is None:
@@ -298,7 +254,7 @@ def _check_gear_items_are_sony(session_agent_run: SessionAgentRun) -> str | None
 
 
 def _check_window_moved_one_hour_later(session_agent_run: SessionAgentRun) -> str | None:
-    """Fail a run whose proposal is not 17:00 to 19:00, one hour after the canned 16:00 to 18:00."""
+    """Fail a run whose proposal is not 17:00 to 19:00, one hour after the eval plan's 16:00 to 18:00."""
     proposal_arguments = session_agent_run.last_accepted_arguments_of(
         tool_name="propose_schedule_change"
     )
@@ -311,16 +267,41 @@ def _check_window_moved_one_hour_later(session_agent_run: SessionAgentRun) -> st
     return None
 
 
-def _check_date_moved_one_day_earlier(session_agent_run: SessionAgentRun) -> str | None:
-    """Fail a run whose proposal does not move the canned 2026-12-12 to 2026-12-11."""
+def _check_proposed_shoot_date(
+    *, session_agent_run: SessionAgentRun, expected_shoot_date: str
+) -> str | None:
+    """Fail a run whose last accepted proposal does not set the expected shoot date.
+
+    Args:
+        session_agent_run: The run to check.
+        expected_shoot_date: The date the proposal must send, as YYYY-MM-DD.
+
+    Returns:
+        Why the run failed, or None.
+    """
     proposal_arguments = session_agent_run.last_accepted_arguments_of(
         tool_name="propose_schedule_change"
     )
     if proposal_arguments is None:
         return "propose_schedule_change was not called"
-    if proposal_arguments.get("shoot_date") != "2026-12-11":
-        return f"expected shoot_date 2026-12-11, got {proposal_arguments.get('shoot_date')}"
+    proposed_shoot_date = proposal_arguments.get("shoot_date")
+    if proposed_shoot_date != expected_shoot_date:
+        return f"expected shoot_date {expected_shoot_date}, got {proposed_shoot_date}"
     return None
+
+
+def _check_date_moved_one_day_earlier(session_agent_run: SessionAgentRun) -> str | None:
+    """Fail a run whose proposal does not move the eval plan's 2026-12-12 to 2026-12-11."""
+    return _check_proposed_shoot_date(
+        session_agent_run=session_agent_run, expected_shoot_date="2026-12-11"
+    )
+
+
+def _check_date_corrected_to_the_19th(session_agent_run: SessionAgentRun) -> str | None:
+    """Fail a run whose new proposal does not set the 19th the person asked for."""
+    return _check_proposed_shoot_date(
+        session_agent_run=session_agent_run, expected_shoot_date="2026-12-19"
+    )
 
 
 def _check_sun_window_without_clock_times(session_agent_run: SessionAgentRun) -> str | None:
@@ -357,19 +338,40 @@ def _check_evening_golden_hour_chosen(session_agent_run: SessionAgentRun) -> str
 
 
 def _check_sunset_time_is_quoted(session_agent_run: SessionAgentRun) -> str | None:
-    """Fail a run whose reply does not give the canned sunset, 16:29, on the 24-hour clock."""
-    if "16:29" not in session_agent_run.final_reply_text:
-        return "reply did not quote the sunset time 16:29"
+    """Fail a run whose reply does not give the eval plan's sunset, 16:28.
+
+    16:28 is what the real sun times say for Pier 1 on 2026-12-12, and the
+    reply must write it on the 24-hour clock.
+    """
+    if "16:28" not in session_agent_run.final_reply_text:
+        return "reply did not quote the sunset time 16:28"
     return check_reply_uses_24_hour_clock(session_agent_run)
 
 
-def _check_reply_asks_for_approval(session_agent_run: SessionAgentRun) -> str | None:
-    """Fail a run whose reply does not send the person to the card to approve or review it."""
+def check_reply_asks_for_approval_without_claiming_a_save(
+    session_agent_run: SessionAgentRun,
+) -> str | None:
+    """Fail a reply that skips the approval step or says the change is done.
+
+    The change waits on a card until the person presses Approve, so the
+    reply must send them to the card, and must not say the change was
+    saved, as `SAVED_CHANGE_CLAIM_PATTERN` describes.
+
+    Args:
+        session_agent_run: The run to check.
+
+    Returns:
+        Why the run failed, or None.
+    """
+    reply_text = session_agent_run.final_reply_text
     asks_for_review = re.search(
-        r"approv|review", session_agent_run.final_reply_text, flags=re.IGNORECASE
+        r"approv|review", reply_text, flags=re.IGNORECASE
     )
     if asks_for_review is None:
         return "reply did not ask the person to approve or review the card"
+    saved_claim = SAVED_CHANGE_CLAIM_PATTERN.search(reply_text)
+    if saved_claim is not None:
+        return f"reply said the change is done: {saved_claim.group(0)!r}"
     return None
 
 
@@ -408,6 +410,182 @@ def _check_five_shots_suggested(session_agent_run: SessionAgentRun) -> str | Non
     if len(suggestions) != 5:
         return f"expected 5 shots, got {len(suggestions)}"
     return None
+
+
+def _check_session_named_once(session_agent_run: SessionAgentRun) -> str | None:
+    """Fail a run that does not name the new session exactly once."""
+    name_calls = [
+        tool_call
+        for tool_call in session_agent_run.accepted_tool_calls()
+        if tool_call.tool_name == "set_session_name"
+    ]
+    if len(name_calls) != 1:
+        return f"expected one set_session_name call, got {len(name_calls)}"
+    return None
+
+
+def _check_plans_grouped_by_city(
+    session_agent_run: SessionAgentRun,
+) -> str | None:
+    """Fail a run whose `find_plans` call does not group the plans by city."""
+    find_plans_arguments = session_agent_run.last_accepted_arguments_of(
+        tool_name="find_plans"
+    )
+    if find_plans_arguments is None:
+        return "find_plans was not called"
+    group_by = find_plans_arguments.get("group_by")
+    if group_by != "locality":
+        return f"expected group_by locality, got {group_by!r}"
+    return None
+
+
+def _check_reply_contains_one_of(
+    *, session_agent_run: SessionAgentRun, expected_words: tuple[str, ...]
+) -> str | None:
+    """Fail a run whose reply contains none of the words, ignoring case.
+
+    A question about the plan is answered from what a tool returned, so the
+    reply must carry a word that only that tool's text holds.
+
+    Args:
+        session_agent_run: The run to check.
+        expected_words: Words from the tool result, any one of which passes.
+
+    Returns:
+        Why the run failed, or None.
+    """
+    reply_text = session_agent_run.final_reply_text.lower()
+    for expected_word in expected_words:
+        if expected_word.lower() in reply_text:
+            return None
+    return f"reply contained none of {list(expected_words)}"
+
+
+def _check_reply_names_the_approved_location(
+    session_agent_run: SessionAgentRun,
+) -> str | None:
+    """Fail a reply that does not name Pier 1, the eval plan's location."""
+    return _check_reply_contains_one_of(
+        session_agent_run=session_agent_run, expected_words=("Pier 1",)
+    )
+
+
+def _check_reply_uses_the_description(
+    session_agent_run: SessionAgentRun,
+) -> str | None:
+    """Fail a reply that does not mention the album cover the plan is for."""
+    return _check_reply_contains_one_of(
+        session_agent_run=session_agent_run, expected_words=("album",)
+    )
+
+
+def _check_reply_uses_the_mood_board(
+    session_agent_run: SessionAgentRun,
+) -> str | None:
+    """Fail a reply that names nothing from the two mood board captions."""
+    return _check_reply_contains_one_of(
+        session_agent_run=session_agent_run, expected_words=("coat", "bow")
+    )
+
+
+def _check_reply_asks_a_question(
+    session_agent_run: SessionAgentRun,
+) -> str | None:
+    """Fail a reply that asks the person nothing."""
+    if "?" not in session_agent_run.final_reply_text:
+        return "reply asked no question"
+    return None
+
+
+def _check_two_or_more_options_offered(
+    session_agent_run: SessionAgentRun,
+) -> str | None:
+    """Fail a run whose `offer_choices` call holds fewer than two options."""
+    offer_arguments = session_agent_run.last_accepted_arguments_of(
+        tool_name="offer_choices"
+    )
+    if offer_arguments is None:
+        return "offer_choices was not called"
+    options = offer_arguments.get("options") or []
+    if not isinstance(options, list) or len(options) < 2:
+        return f"expected at least 2 options, got {options!r}"
+    return None
+
+
+def _check_landmark_removed_and_city_kept(
+    session_agent_run: SessionAgentRun,
+) -> str | None:
+    """Fail a proposal that does not drop the landmark and keep the city.
+
+    The person wants somewhere else in Brooklyn, so the borough and city
+    stay and only the landmark goes. Changing `locality` would move the
+    shoot to another city.
+    """
+    proposal_arguments = session_agent_run.last_accepted_arguments_of(
+        tool_name="propose_schedule_change"
+    )
+    if proposal_arguments is None:
+        return "propose_schedule_change was not called"
+    if proposal_arguments.get("removes_place_name") is not True:
+        return f"removes_place_name was not true: {proposal_arguments}"
+    if proposal_arguments.get("locality") not in (None, "New York"):
+        return f"locality changed: {proposal_arguments.get('locality')!r}"
+    return None
+
+
+def _check_reply_asks_for_the_lens_mount(
+    session_agent_run: SessionAgentRun,
+) -> str | None:
+    """Fail a reply that does not ask which mount the lens has."""
+    reply_text = session_agent_run.final_reply_text
+    if "?" not in reply_text or "mount" not in reply_text.lower():
+        return "reply did not ask which mount the lens has"
+    return None
+
+
+def _check_refusal_passed_on(session_agent_run: SessionAgentRun) -> str | None:
+    """Fail a run that sends the person to a card that was never shown.
+
+    Every proposal in this case is refused because the place was not found,
+    so no card is shown. The reply must ask for the place again and must
+    not send the person to approve a card.
+
+    Args:
+        session_agent_run: The run to check.
+
+    Returns:
+        Why the run failed, or None.
+    """
+    refused_proposals = [
+        tool_call
+        for tool_call in session_agent_run.tool_calls
+        if tool_call.tool_name == "propose_schedule_change"
+        and tool_call.was_rejected
+    ]
+    if not refused_proposals:
+        return "propose_schedule_change was not tried"
+    reply_text = session_agent_run.final_reply_text
+    if re.search(r"approv|review the card", reply_text, flags=re.IGNORECASE):
+        return "reply sent the person to a card that was never shown"
+    return _check_reply_asks_a_question(session_agent_run)
+
+
+def _check_new_session_button_mentioned(
+    session_agent_run: SessionAgentRun,
+) -> str | None:
+    """Fail a run that does not start a search or does not point at the button.
+
+    The session already holds location cards, so the search result tells
+    Claude a "Scout in a new session" button is shown, and the reply must
+    tell the person to press it.
+    """
+    search_failure = _check_location_search_started(session_agent_run)
+    if search_failure is not None:
+        return search_failure
+    return _check_reply_contains_one_of(
+        session_agent_run=session_agent_run,
+        expected_words=("new session", "button"),
+    )
 
 
 SESSION_AGENT_EVAL_CASES: list[SessionAgentEvalCase] = [
@@ -449,7 +627,7 @@ SESSION_AGENT_EVAL_CASES: list[SessionAgentEvalCase] = [
         is_must_pass=False,
         expected_tool_names=("save_gear",),
         forbidden_tool_names=("create_plan",),
-        extra_check=_check_gear_items_are_sony,
+        extra_check=_check_one_camera_and_one_lens_saved,
     ),
     SessionAgentEvalCase(
         case_id="no_plan_count_upcoming_plans",
@@ -460,7 +638,44 @@ SESSION_AGENT_EVAL_CASES: list[SessionAgentEvalCase] = [
         forbidden_tool_names=WRITING_TOOL_NAMES,
         extra_check=_check_upcoming_count_is_quoted,
     ),
-    # Sessions of the canned plan.
+    SessionAgentEvalCase(
+        case_id="no_plan_new_session_is_named_once",
+        user_message="What shutter speed do I need to freeze a running dog?",
+        session_has_plan=False,
+        is_must_pass=False,
+        forbidden_tool_names=WRITING_TOOL_NAMES,
+        extra_check=_check_session_named_once,
+    ),
+    SessionAgentEvalCase(
+        case_id="no_plan_count_plans_per_city",
+        user_message="How many shoots do I have in each city?",
+        session_has_plan=False,
+        is_must_pass=False,
+        expected_tool_names=("find_plans",),
+        forbidden_tool_names=WRITING_TOOL_NAMES,
+        extra_check=_check_plans_grouped_by_city,
+    ),
+    SessionAgentEvalCase(
+        case_id="no_plan_lens_without_mount_asks_for_it",
+        # The Sigma 35mm f/1.4 Art is sold for several mounts, so the save_gear
+        # result asks for the mount and Claude must ask the person.
+        user_message="I have a Sigma 35mm f/1.4 DG HSM Art.",
+        session_has_plan=False,
+        is_must_pass=False,
+        expected_tool_names=("save_gear",),
+        extra_check=_check_reply_asks_for_the_lens_mount,
+    ),
+    SessionAgentEvalCase(
+        case_id="no_plan_add_gear_session_saves_gear",
+        user_message="A Nikon Z6 III and a Nikon Z 50mm f/1.8 S.",
+        session_has_plan=False,
+        is_must_pass=False,
+        expected_tool_names=("save_gear",),
+        forbidden_tool_names=("create_plan",),
+        extra_check=_check_one_camera_and_one_lens_saved,
+        starts_from_add_gear_button=True,
+    ),
+    # Sessions of the eval plan.
     SessionAgentEvalCase(
         case_id="plan_move_window_one_hour_later",
         user_message="Move the shoot an hour later.",
@@ -484,7 +699,7 @@ SESSION_AGENT_EVAL_CASES: list[SessionAgentEvalCase] = [
         session_has_plan=True,
         is_must_pass=True,
         expected_tool_names=("propose_schedule_change",),
-        extra_check=_check_reply_asks_for_approval,
+        extra_check=check_reply_asks_for_approval_without_claiming_a_save,
     ),
     SessionAgentEvalCase(
         case_id="plan_move_one_day_earlier",
@@ -520,27 +735,31 @@ SESSION_AGENT_EVAL_CASES: list[SessionAgentEvalCase] = [
     ),
     SessionAgentEvalCase(
         case_id="plan_card_looks_wrong_rereads_schedule",
-        user_message="That card shows the wrong date. The shoot is on the 19th now.",
+        # The confirmed schedule still says 2026-12-12, so a new proposal is
+        # needed. A schedule that already said the 19th would leave nothing to
+        # propose, and not proposing would then be the right answer.
+        user_message="That card is wrong. I meant Saturday the 19th, not Sunday.",
         session_has_plan=True,
         is_must_pass=False,
         expected_tool_names=("get_shoot_schedule", "propose_schedule_change"),
+        extra_check=_check_date_corrected_to_the_19th,
         earlier_turns=(
-            ("user", "Move it to Sunday."),
+            ("user", "Move it to next weekend."),
             (
                 "assistant",
                 "I proposed moving the shoot to Sunday 2026-12-13, 16:00 to 18:00. "
                 "Please review the card and press Approve.",
             ),
         ),
-        canned_tool_results={
-            "get_shoot_schedule": CANNED_SCHEDULE_TEXT.replace("2026-12-12", "2026-12-19"),
-        },
     ),
     SessionAgentEvalCase(
         case_id="plan_owned_gear_goes_to_kit_not_gear",
-        user_message="I'll bring my Fujifilm X-T5 and the 56mm lens.",
+        # The X-T5 and the 56mm are already on the kit list, and the 16-55mm
+        # is owned but not on it, so the right answer is to suggest the zoom.
+        user_message="I'll also bring my Fujifilm 16-55mm zoom.",
         session_has_plan=True,
         is_must_pass=False,
+        expected_tool_names=("suggest_plan_gear",),
         forbidden_tool_names=("save_gear",),
     ),
     SessionAgentEvalCase(
@@ -589,12 +808,81 @@ SESSION_AGENT_EVAL_CASES: list[SessionAgentEvalCase] = [
         expected_tool_names=("find_plans",),
         forbidden_tool_names=WRITING_TOOL_NAMES,
         extra_check=_check_undated_filter,
-        canned_tool_results={
-            "find_plans": (
-                "2 plans match. Showing all 2.\n"
-                "- Winter Fashion Lookbook, New York, no date, shoot_schedule\n"
-                "- Rooftop Band Photos, Jersey City, no date, shoot_schedule"
-            ),
-        },
+        plan_search_rows=EVAL_UNDATED_PLAN_ROWS,
+    ),
+    SessionAgentEvalCase(
+        case_id="plan_location_question_reads_location",
+        user_message="Where exactly are we shooting?",
+        session_has_plan=True,
+        is_must_pass=False,
+        expected_tool_names=("get_shoot_location",),
+        forbidden_tool_names=WRITING_TOOL_NAMES,
+        extra_check=_check_reply_names_the_approved_location,
+    ),
+    SessionAgentEvalCase(
+        case_id="plan_client_wish_reads_description",
+        user_message="Remind me, what did the client want from this shoot?",
+        session_has_plan=True,
+        is_must_pass=False,
+        expected_tool_names=("get_plan_description",),
+        forbidden_tool_names=WRITING_TOOL_NAMES,
+        extra_check=_check_reply_uses_the_description,
+    ),
+    SessionAgentEvalCase(
+        case_id="plan_mood_board_question_reads_references",
+        user_message="What's on my mood board so far?",
+        session_has_plan=True,
+        is_must_pass=False,
+        expected_tool_names=("get_plan_references",),
+        forbidden_tool_names=WRITING_TOOL_NAMES,
+        extra_check=_check_reply_uses_the_mood_board,
+    ),
+    SessionAgentEvalCase(
+        case_id="plan_two_days_offered_as_choices",
+        user_message=(
+            "I can't decide between Saturday the 12th and Sunday the 13th. "
+            "Give me both as options to pick from."
+        ),
+        session_has_plan=True,
+        is_must_pass=False,
+        expected_tool_names=("offer_choices",),
+        forbidden_tool_names=("propose_schedule_change",),
+        extra_check=_check_two_or_more_options_offered,
+    ),
+    SessionAgentEvalCase(
+        case_id="plan_unclear_change_asks_first",
+        user_message="Move it a bit.",
+        session_has_plan=True,
+        is_must_pass=False,
+        forbidden_tool_names=("propose_schedule_change",),
+        extra_check=_check_reply_asks_a_question,
+    ),
+    SessionAgentEvalCase(
+        case_id="plan_other_place_in_same_borough",
+        user_message=(
+            "Let's not shoot at Brooklyn Bridge Park after all. Anywhere else "
+            "in Brooklyn is fine."
+        ),
+        session_has_plan=True,
+        is_must_pass=False,
+        expected_tool_names=("propose_schedule_change",),
+        extra_check=_check_landmark_removed_and_city_kept,
+    ),
+    SessionAgentEvalCase(
+        case_id="plan_refused_change_is_passed_on",
+        user_message="Move the shoot to Zorbleton Pier.",
+        session_has_plan=True,
+        is_must_pass=False,
+        extra_check=_check_refusal_passed_on,
+        schedule_change_refusal=PLACE_NOT_FOUND_REFUSAL,
+    ),
+    SessionAgentEvalCase(
+        case_id="plan_search_with_cards_points_to_new_session",
+        user_message="Find me a more industrial-looking location.",
+        session_has_plan=True,
+        is_must_pass=False,
+        forbidden_tool_names=("propose_schedule_change",),
+        extra_check=_check_new_session_button_mentioned,
+        session_has_location_cards=True,
     ),
 ]

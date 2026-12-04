@@ -16,6 +16,7 @@ from evals.run_session_agent_eval import (
 )
 from evals.session_agent_cases import (
     SessionAgentEvalCase,
+    check_reply_asks_for_approval_without_claiming_a_save,
     check_reply_uses_24_hour_clock,
 )
 
@@ -116,6 +117,52 @@ def test_24_hour_clock_check_flags_am_pm_but_not_words() -> None:
 
     assert check_reply_uses_24_hour_clock(twelve_hour_run) is not None
     assert check_reply_uses_24_hour_clock(twenty_four_hour_run) is None
+
+
+def test_approval_check_fails_a_reply_that_says_the_change_is_done() -> None:
+    """A reply may say nothing is saved yet, but not that the change was made."""
+    reply_texts_that_pass = [
+        "I proposed 17:00 to 19:00. Please review the card and press Approve.",
+        "Nothing is saved until you approve the card.",
+    ]
+    reply_texts_that_fail = [
+        "I've moved the shoot to 17:00. Please review it.",
+        "The date has been updated; approve the card to confirm.",
+        "Please review: the subject is now changed.",
+        "I proposed the change. Let me know.",
+    ]
+
+    for reply_text in reply_texts_that_pass:
+        run = extract_session_agent_run(
+            messages=[{"role": "assistant", "content": reply_text}]
+        )
+        assert check_reply_asks_for_approval_without_claiming_a_save(run) is None
+    for reply_text in reply_texts_that_fail:
+        run = extract_session_agent_run(
+            messages=[{"role": "assistant", "content": reply_text}]
+        )
+        assert check_reply_asks_for_approval_without_claiming_a_save(run) is not None
+
+
+def test_add_gear_session_is_unnamed_despite_its_opening_turns() -> None:
+    """Earlier turns mean a named session, except in the Add Item session."""
+    add_gear_case = SessionAgentEvalCase(
+        case_id="add_gear",
+        user_message="x",
+        session_has_plan=False,
+        is_must_pass=False,
+        starts_from_add_gear_button=True,
+    )
+    continued_case = SessionAgentEvalCase(
+        case_id="continued",
+        user_message="x",
+        session_has_plan=False,
+        is_must_pass=False,
+        earlier_turns=(("user", "hi"), ("assistant", "hello")),
+    )
+
+    assert add_gear_case.session_is_still_unnamed()
+    assert not continued_case.session_is_still_unnamed()
 
 
 def test_eval_fails_on_one_must_pass_failure_or_a_large_quality_drop() -> None:

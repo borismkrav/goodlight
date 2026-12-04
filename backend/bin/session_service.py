@@ -1,25 +1,26 @@
-"""Answer, read, list, and edit a person's sessions with Claude, with or without a plan.
+"""Answer, read, list, and edit a person's sessions, with or without a plan.
 
-`SessionService` is the one place a session message is handled. Every session is a row
-of `planner.session` that belongs to a person, and it also belongs to a plan
-(`plan_id`) once one is started from it. Its turns are rows of
-`planner.message`. Whether the session has a plan changes only two things: which
-checks run before Claude is called, and which system prompt Claude gets. The
-tool loop, the tool list, and the work after Claude's answer are the same for
-every session, so one service handles both kinds.
+`SessionService` is the one place a session message is handled. Every session
+is a row of `planner.session` that belongs to a person, and it also belongs to
+a plan (`plan_id`) once one is started from it. Its turns are rows of
+`planner.message`. Whether the session has a plan changes only two things:
+which checks run before Claude is called, and which system prompt Claude gets.
+The tool loop, the tool list, and the work after Claude's answer are the same
+for every session, so one service handles both kinds.
 
 A message goes through these steps:
 
-1. `_load_owned_session` reads the session row with `planner.get_person_session`,
-   which returns nothing for another person's session.
-2. For a session of a plan, `PlanService.load_plan_for_message` refuses the message
-   when the plan is archived or `failed`, or a location search is running.
-   While the plan is at the `shoot_schedule` stage, the message goes to
-   `PlanService.add_schedule_collection_message` instead of the tool loop,
+1. `_load_owned_session` reads the session row with
+   `planner.get_person_session`, which returns nothing for another person's
+   session.
+2. For a session of a plan, `PlanService.load_plan_for_message` refuses the
+   message when the plan is archived or `failed`, or a location search is
+   running. While the plan is at the `shoot_schedule` stage, the message goes
+   to `PlanService.add_schedule_collection_message` instead of the tool loop,
    because the first schedule is collected by its own extraction step.
 3. Otherwise the message is stored and `run_tool_loop` calls Claude with the
-   tool list from `ToolRegistryService.start_session_turn`. A plan tool called in a
-   session with no plan is refused by the tool itself.
+   tool list from `ToolRegistryService.start_session_turn`. A plan tool called
+   in a session with no plan is refused by the tool itself.
 4. `ToolRegistryService.finish_work_left_by_tools` runs what the tools left for
    after Claude's answer: the schedule collection of a plan that `create_plan`
    started, the proposal, gear, and option cards, and a location search. The
@@ -28,18 +29,18 @@ A message goes through these steps:
    result makes the Messages API reject the session.
 5. `get_session` reads the session again and returns a `SessionDetail`.
 
-When Claude calls `create_plan` in a session with no plan, that same session row gets
-a `plan_id`, so the turns already stored stay in place. The reply already
-carries the plan, and the next message to the session is handled as a plan session by
-the same method. A session with no plan is also where gear is added: Claude calls
-`save_gear`, and the person saves each item with the button on its card, which
-`save_gear_card` and `unarchive_gear_card` handle. The Gear screen's Add Item
-button opens such a session with `start_add_gear_session`, which asks the first
-question itself.
+When Claude calls `create_plan` in a session with no plan, that same session
+row gets a `plan_id`, so the turns already stored stay in place. The reply
+already carries the plan, and the next message to the session is handled as a
+plan session by the same method. A session with no plan is also where gear is
+added: Claude calls `save_gear`, and the person saves each item with the button
+on its card, which `save_gear_card` and `unarchive_gear_card` handle. The Gear
+screen's Add Item button opens such a session with `start_add_gear_session`,
+which asks the first question itself.
 
-The service also owns the session rail's list, which is the same on every screen:
-it lists the person's sessions, with or without a plan, narrowed by the rail's
-filter and search box, and it renames and archives any of them.
+The service also owns the session rail's list, which is the same on every
+screen: it lists the person's sessions, with or without a plan, narrowed by the
+rail's filter and search box, and it renames and archives any of them.
 """
 
 from collections.abc import Callable
@@ -62,8 +63,8 @@ from backend.plan.plan_service import (
     clean_session_name,
 )
 from backend.plan.shoot_schedule_service import SHOOT_SCHEDULE_FIELD_GUIDE
+from backend.schemas.models import ClientClock, Plan, Session, SessionDetail
 from backend.schemas.session_models import SessionListFilter
-from backend.schemas.models import Session, SessionDetail, ClientClock, Plan
 from backend.user.agent_archetype_service import (
     AgentArchetypeService,
     build_agent_voice_instruction,
@@ -72,62 +73,109 @@ from backend.user.gear_service import GearService
 
 # The system message sent after the last turn of each call, and not inside the
 # system prompt, because it holds the facts that change from one message to the
-# next (the time, the plan's name, whether the session still needs a name). A system
-# prompt that changes defeats prompt caching. The plan's stage is not stated:
-# `get_shoot_schedule` and `get_shoot_location` report it fresh.
+# next (the time, the plan's name, whether the session still needs a name). A
+# system prompt that changes defeats prompt caching. The plan's stage is not
+# stated: `get_shoot_schedule` and `get_shoot_location` report it fresh.
 PLAN_NAME_LINE = "The plan of this session is called {plan_name}."
 
-NO_PLAN_SYSTEM_PROMPT = """You are the assistant of a photo shoot planning app. You talk with one photographer.
-{agent_voice_instruction}
-Rules:
-- When the person says they want to plan a photo shoot, call create_plan once with what they said. Do not ask for the subject, place, day, or time first: the next step asks for whatever is missing.
-- When the person names cameras, lenses, or mount adapters they own, call save_gear with the items of that message. When it reports missing facts, ask one short question that covers all of them.
-- When the person asks about their plans or shoots as a whole, such as how many are coming up, which have no date, or how many are past, call find_plans and answer from the count it returns. Never say you cannot see their plans.
-- Write every clock time on the 24-hour clock, such as 07:30 or 18:05, and never use AM or PM.
-- Ask a follow-up question instead of guessing when the request is unclear.
-- Answer in words when no tool is needed.
-"""
+NO_PLAN_SYSTEM_PROMPT = (
+    "You are the assistant of a photo shoot planning app. "
+    "You talk with one photographer.\n"
+    "{agent_voice_instruction}\n"
+    "Rules:\n"
+    "- When the person says they want to plan a photo shoot, call create_plan "
+    "once with what they said. Do not ask for the subject, place, day, or time "
+    "first: the next step asks for whatever is missing.\n"
+    "- When the person names cameras, lenses, or mount adapters they own, call "
+    "save_gear with the items of that message. When it reports missing facts, "
+    "ask one short question that covers all of them.\n"
+    "- When the person asks about their plans or shoots as a whole, such as "
+    "how many are coming up, which have no date, or how many are past, call "
+    "find_plans and answer from the count it returns. Never say you cannot see "
+    "their plans.\n"
+    "- Write every clock time on the 24-hour clock, such as 07:30 or 18:05, "
+    "and never use AM or PM.\n"
 
-PLAN_SYSTEM_PROMPT = """You help a photographer with one photo shoot plan.
-{agent_voice_instruction}
-Rules:
-- The plan can change in another session, so the history of this session may be out of date. Read the current state with get_shoot_schedule or get_shoot_location before you answer a question about the plan and before you propose a change.
-- You cannot change the schedule yourself. propose_schedule_change shows the user a card with the complete resulting schedule, and the user presses Approve. After you propose, say briefly what you proposed and ask them to review it. Never say a change is saved.
-- When the user says a card looks wrong, or that the current schedule has a different date or time, call get_shoot_schedule again and propose again.
-- get_shoot_schedule also returns the shoot day's sunrise, sunset, golden hour, and blue hour times at the shoot place. When the user asks about the sun or the light, take the times from there. Never estimate them, and never say you cannot look them up. To make the shoot follow the sun, such as "30 minutes before golden hour until 30 minutes after", propose a sun_window instead of working out clock times yourself.
-- find_plans counts and lists all of the person's plans, not only this one. Call it when the person asks about their shoots as a whole, such as how many are coming up or which have no date, and answer from the count it returns.
-- More tools are found with the tool search: reading the approved location, showing option cards, and finding or revising location cards. Search for one when you need it.
-- Write every clock time on the 24-hour clock, such as 07:30 or 18:05, and never use AM or PM.
-- Ask a follow-up question instead of guessing when the request is unclear.
-- Answer in words when no tool is needed.
-How to fill a schedule change:
-{field_guide}"""
+    "- Ask a follow-up question instead of guessing when the request is "
+    "unclear.\n"
+    "- Answer in words when no tool is needed.\n"
+)
+
+PLAN_SYSTEM_PROMPT = (
+    "You help a photographer with one photo shoot plan.\n"
+    "{agent_voice_instruction}\n"
+    "Rules:\n"
+    "- The plan can change in another session, so the history of this session "
+    "may be out of date. Read the current state with get_shoot_schedule or "
+    "get_shoot_location before you answer a question about the plan and before "
+    "you propose a change.\n"
+    "- You cannot change the schedule yourself. propose_schedule_change shows "
+    "the user a card with the complete resulting schedule, and the user "
+    "presses Approve. After you propose, say briefly what you proposed and "
+    "ask them to "
+    "review it. Never say a change is saved.\n"
+    "- When the user says a card looks wrong, or that the current schedule has "
+    "a different date or time, call get_shoot_schedule again and "
+    "propose again.\n"
+    "- get_shoot_schedule also returns the shoot day's sunrise, sunset, golden "
+    "hour, and blue hour times at the shoot place. When the user asks about "
+    "the sun or the light, take the times from there. Never estimate them, and "
+    "never "
+    "say you cannot look them up. To make the shoot follow the sun, such as "
+    "\"30 minutes before golden hour until 30 minutes after\", propose a "
+    "sun_window instead of working out clock times yourself.\n"
+    "- find_plans counts and lists all of the person's plans, not only "
+    "this one. "
+    "Call it when the person asks about their shoots as a whole, such as how "
+    "many are coming up or which have no date, and answer from the count it "
+    "returns.\n"
+    "- More tools are found with the tool search. They read the plan's "
+    "description, the approved location, and the mood board; read and suggest "
+    "gear for the plan's kit list; read and suggest shots for the shot list; "
+    "read and suggest blocks for the Shoot Day timeline; show option cards; "
+    "and "
+    "find or revise location cards. When the user asks about any of these, "
+    "such as what gear to bring, which shots to take, or how to time the day, "
+    "search "
+    "for the tool and use it instead of answering from general knowledge. Gear "
+    "the user brings to this shoot goes on the kit list, not into save_gear.\n"
+    "- Write every clock time on the 24-hour clock, such as 07:30 or 18:05, "
+    "and never use AM or PM.\n"
+
+    "- Ask a follow-up question instead of guessing when the request is "
+    "unclear.\n"
+    "- Answer in words when no tool is needed.\n"
+    "How to fill a schedule change:\n"
+    "{field_guide}"
+)
 
 # The Gear screen's Add Item button opens a session that starts with these two
 # turns. The request is hidden: it tells Claude why the session exists, and it
-# makes the stored session start with a user turn, which is the order the Messages
-# API expects when the session is replayed. The question is the first turn the
-# person sees.
-ADD_GEAR_REQUEST_TEXT = "I want to add gear I own: cameras, lenses, or mount adapters."
+# makes the stored session start with a user turn, which is the order the
+# Messages API expects when the session is replayed. The question is the first
+# turn the person sees.
+ADD_GEAR_REQUEST_TEXT = (
+    "I want to add gear I own: cameras, lenses, or mount adapters."
+)
 ADD_GEAR_OPENING_QUESTION = (
-    "What gear would you like to add? Name your cameras, lenses, or mount adapters, "
-    "and I will show a card for each one so you can save it."
+    "What gear would you like to add? Name your cameras, lenses, or mount "
+    "adapters, and I will show a card for each one so you can save it."
 )
 
 NAME_THE_SESSION_LINE = (
-    "This session is still called \"New Session\". After the first message, call "
+    'This session is still called "New Session". After the first message, call '
     "set_session_name once with a short title, and then answer the message."
 )
 
 
 class SessionService(BaseService):
-    """Create, read, answer, list, and edit a person's sessions, with or without a plan.
+    """Create, read, answer, list, and edit sessions, with or without a plan.
 
-    Callers pass a person id and, for one session, a session id. A session that belongs
-    to another person is reported as missing, so a person cannot learn that
-    another person's session id exists. Every method that returns a session returns a
-    `SessionDetail`, whether or not the session has a plan, so the session screen reads
-    one shape.
+    Callers pass a person id and, for one session, a session id. A session that
+    belongs to another person is reported as missing, so a person cannot learn
+    that another person's session id exists. Every method that returns a
+    session returns a `SessionDetail`, whether or not the session has a plan,
+    so the session screen reads one shape.
     """
 
     def __init__(
@@ -146,11 +194,13 @@ class SessionService(BaseService):
         Args:
             db_service: Runs the `planner.*` stored functions for the
                 session rows.
-            agent_service: Reloads the session, sends each model call, stores each
-                turn, and reads turns and token totals.
-            plan_service: Checks that a plan session can take a message, collects
-                a plan's first schedule, and builds a plan session's payload.
-            gear_service: Reads a session's gear cards and applies their buttons.
+            agent_service: Reloads the session, sends each model call, stores
+                each turn, and reads turns and token totals.
+            plan_service: Checks that a plan session can take a message,
+                collects a plan's first schedule, and builds a plan session's
+                payload.
+            gear_service: Reads a session's gear cards and applies their
+                buttons.
             tool_registry_service: Builds the tool list, and after Claude's
                 answer finishes the work the tools left for later.
             agent_archetype_service: Reads the personality the person
@@ -191,7 +241,7 @@ class SessionService(BaseService):
         )
 
     def start_add_gear_session(self, *, person_id: UUID) -> Session:
-        """Start a session with no plan that already asks which gear the person wants to add.
+        """Start a session with no plan that asks which gear to add.
 
         The Gear screen's Add Item button calls this. The session is an ordinary
         session with no plan, so `save_gear` works in it. The question is a
@@ -206,7 +256,9 @@ class SessionService(BaseService):
             The stored session, named `New Session` until Claude titles it.
         """
         created_session = self.create_session(person_id=person_id)
-        agent_session = self._agent_service.reload_session(session_id=created_session.session_id)
+        agent_session = self._agent_service.reload_session(
+            session_id=created_session.session_id
+        )
         self._agent_service.append_message(
             session=agent_session,
             role="user",
@@ -229,13 +281,14 @@ class SessionService(BaseService):
         plan_id: UUID | None,
         search_text: str,
     ) -> list[Session]:
-        """Return the person's sessions that the rail's filter and search box keep, newest first.
+        """Return the sessions the rail's filter and search keep, newest first.
 
-        `planner.list_person_sessions` returns every session of the person. The
-        filter then keeps one plan's sessions (`this_plan`), the sessions with no
-        plan (`general`), or all of them (`all`). A session moves from `general`
-        to its plan's list when the person starts a plan from it. Last, the
-        search text keeps the sessions whose name or visible turns contain it.
+        `planner.list_person_sessions` returns every session of the person.
+        The filter then keeps one plan's sessions (`this_plan`), the sessions
+        with no plan (`general`), or all of them (`all`). A session moves from
+        `general` to its plan's list when the person starts a plan from it.
+        Last, the search text keeps the sessions whose name or visible turns
+        contain it.
 
         Args:
             person_id: The person whose sessions are listed.
@@ -276,11 +329,11 @@ class SessionService(BaseService):
     def update_session_name(
         self, *, person_id: UUID, session_id: UUID, session_name: str
     ) -> Session:
-        """Replace the title of one of the person's sessions, with or without a plan.
+        """Replace the title of one of the person's sessions.
 
-        The person renames a session from the session rail. Only `session_name` is
-        written, through `planner.update_session_name`. The session is read again
-        afterwards so the reply has `plan_name` and `cost_usd`, the same
+        The person renames a session from the session rail. Only `session_name`
+        is written, through `planner.update_session_name`. The session is read
+        again afterwards so the reply has `plan_name` and `cost_usd`, the same
         columns as a row of the rail's list.
 
         Args:
@@ -305,18 +358,21 @@ class SessionService(BaseService):
             },
             row_model=Session,
         )
-        return self._load_owned_session(person_id=person_id, session_id=session_id)
+        return self._load_owned_session(
+            person_id=person_id,
+            session_id=session_id,
+        )
 
     def set_session_archived(
         self, *, person_id: UUID, session_id: UUID, is_archived: bool
     ) -> Session:
         """Archive one of the person's sessions, or put an archived one back.
 
-        The session rail calls this from the archive button beside a session name.
-        Only `is_archived` is written, through `planner.set_session_archived`, so
-        the turns and the name stay. While the flag is true, `add_user_message`
-        rejects a new sentence, which keeps an archived session a read-only
-        record.
+        The session rail calls this from the archive button beside a session
+        name. Only `is_archived` is written, through
+        `planner.set_session_archived`, so the turns and the name stay.
+        While the flag is true, `add_user_message` rejects a new sentence,
+        which keeps an archived session a read-only record.
 
         Args:
             person_id: The person making the request.
@@ -338,27 +394,36 @@ class SessionService(BaseService):
             },
             row_model=Session,
         )
-        return self._load_owned_session(person_id=person_id, session_id=session_id)
+        return self._load_owned_session(
+            person_id=person_id,
+            session_id=session_id,
+        )
 
-    def get_session(self, *, person_id: UUID, session_id: UUID) -> SessionDetail:
-        """Return one session as the session screen shows it, with its plan when it has one.
+    def get_session(
+        self, *, person_id: UUID, session_id: UUID
+    ) -> SessionDetail:
+        """Return one session as the session screen shows it, plan included.
 
-        A session of a plan is read with `PlanService.get_plan_session`, which adds
-        the plan, the schedule proposals, and the location cards. A session with
-        no plan has its row, its visible turns, its token totals, and its gear
-        cards, and the plan card lists stay empty.
+        A session of a plan is read with `PlanService.get_plan_session`, which
+        adds the plan, the schedule proposals, and the location cards. A session
+        with no plan has its row, its visible turns, its token totals, and its
+        gear cards, and the plan card lists stay empty.
 
         Args:
             person_id: The person making the request.
             session_id: The session to read.
 
         Returns:
-            The session, its visible turns, its token usage, and its plan's cards.
+            The session, its visible turns, its token usage, and its plan's
+            cards.
 
         Raises:
             SessionNotFound: No session with this id belongs to the person.
         """
-        session = self._load_owned_session(person_id=person_id, session_id=session_id)
+        session = self._load_owned_session(
+            person_id=person_id,
+            session_id=session_id,
+        )
         if session.plan_id is not None:
             return self._plan_service.get_plan_session(
                 plan_id=session.plan_id, session_id=session_id
@@ -369,8 +434,12 @@ class SessionService(BaseService):
                 session_id=session_id,
                 only_visible_to_user=True,
             ),
-            token_usage=self._agent_service.get_session_token_usage(session_id=session_id),
-            gear_proposals=self._gear_service.list_gear_proposals(session_id=session_id),
+            token_usage=self._agent_service.get_session_token_usage(
+                session_id=session_id
+            ),
+            gear_proposals=self._gear_service.list_gear_proposals(
+                session_id=session_id
+            ),
         )
 
     def save_gear_card(
@@ -381,7 +450,7 @@ class SessionService(BaseService):
         gear_proposal_id: UUID,
         quantity: int,
     ) -> SessionDetail:
-        """Press Save on a gear card: add its item to the person's gear, then return the session.
+        """Press Save on a gear card: store its item, then return the session.
 
         The session is loaded first, so a person can only press a card in one of
         their own sessions. The whole session comes back, like every other card
@@ -413,7 +482,7 @@ class SessionService(BaseService):
     def unarchive_gear_card(
         self, *, person_id: UUID, session_id: UUID, gear_proposal_id: UUID
     ) -> SessionDetail:
-        """Press Unarchive on a gear card: bring back the archived item, then return the session.
+        """Press Unarchive on a gear card: restore the item, return the session.
 
         Args:
             person_id: The person making the request.
@@ -470,7 +539,10 @@ class SessionService(BaseService):
             Exception: Whatever the schedule step raised after a plan was
                 started, once the plan is marked failed.
         """
-        session = self._load_owned_session(person_id=person_id, session_id=session_id)
+        session = self._load_owned_session(
+            person_id=person_id,
+            session_id=session_id,
+        )
         if session.is_archived:
             raise ReplyRejected(detail="this session is archived")
         plan = self._load_plan_for_message(session=session)
@@ -493,11 +565,14 @@ class SessionService(BaseService):
             )
         return self.get_session(person_id=person_id, session_id=session_id)
 
-    def _load_owned_session(self, *, person_id: UUID, session_id: UUID) -> Session:
+    def _load_owned_session(
+        self, *, person_id: UUID, session_id: UUID
+    ) -> Session:
         """Load a session and check that it belongs to the person.
 
-        `planner.get_person_session` returns no row for a session of another person,
-        so a person cannot learn that another person's session id exists.
+        `planner.get_person_session` returns no row for a session of another
+        person, so a person cannot learn that another person's session id
+        exists.
 
         Args:
             person_id: The person making the request.
@@ -522,7 +597,7 @@ class SessionService(BaseService):
         return session
 
     def _load_plan_for_message(self, *, session: Session) -> Plan | None:
-        """Return the session's plan after checking it can take a message, or None for a session with no plan.
+        """Return the session's plan if it can take a message, else None.
 
         The plan checks run before any model call, so a refused message costs
         nothing and leaves no turn behind.
@@ -553,7 +628,7 @@ class SessionService(BaseService):
         message: str,
         client_clock: ClientClock | None,
     ) -> None:
-        """Store the message, let Claude answer it with tools, and finish what the tools left.
+        """Store the message, let Claude answer, then finish the tool work.
 
         The session's whole stored history is reloaded, so Claude sees every
         earlier turn, including hidden tool calls. The tool list is the same
@@ -568,7 +643,9 @@ class SessionService(BaseService):
             message: The person's latest sentence.
             client_clock: The visitor's current time and timezone.
         """
-        agent_session = self._agent_service.reload_session(session_id=session.session_id)
+        agent_session = self._agent_service.reload_session(
+            session_id=session.session_id
+        )
         self._agent_service.append_message(
             session=agent_session,
             role="user",
@@ -582,14 +659,18 @@ class SessionService(BaseService):
             plan_id=session.plan_id,
             session_is_still_unnamed=session_is_still_unnamed,
         )
-        person_agent_archetype = self._agent_archetype_service.get_person_agent_archetype(
-            person_id=session.person_id
+        person_agent_archetype = (
+            self._agent_archetype_service.get_person_agent_archetype(
+                person_id=session.person_id
+            )
         )
         run_tool_loop(
             agent_service=self._agent_service,
             session=agent_session,
             trailing_system_message=build_trailing_system_message(
-                current_time_line=self._build_current_time_line(client_clock=client_clock),
+                current_time_line=self._build_current_time_line(
+                    client_clock=client_clock
+                ),
                 plan_name=None if plan is None else plan.plan_name,
                 session_is_still_unnamed=session_is_still_unnamed,
             ),
@@ -608,8 +689,10 @@ class SessionService(BaseService):
             client_clock=client_clock,
         )
 
-    def _session_contains_text(self, *, session: Session, lowered_search_text: str) -> bool:
-        """Say whether a session's name or visible turns contain the search text.
+    def _session_contains_text(
+        self, *, session: Session, lowered_search_text: str
+    ) -> bool:
+        """Say whether a session's name or visible turns contain the text.
 
         The name is checked first because it needs no database read. Only
         when it does not match are the turns the person can see loaded, so a
@@ -632,16 +715,20 @@ class SessionService(BaseService):
         )
         for visible_message in visible_messages:
             turn_text = message_text(content=visible_message.content)
-            if turn_text is not None and lowered_search_text in turn_text.lower():
+            if (
+                turn_text is not None
+                and lowered_search_text in turn_text.lower()
+            ):
                 return True
         return False
+
 
 def build_session_system_prompt(
     *,
     session_has_plan: bool,
     agent_voice_instruction: str,
 ) -> str:
-    """Build the system prompt for one message: the plan prompt when there is a plan, else the no-plan prompt.
+    """Build one message's system prompt: the plan or no-plan prompt.
 
     Only text that stays the same from one message to the next goes in the
     prompt: the rules and the agent's name and voice. Everything else is
@@ -678,22 +765,25 @@ def build_trailing_system_message(
     plan_name: str | None,
     session_is_still_unnamed: bool,
 ) -> str:
-    """Build the system message sent after the last turn, with the facts that change between messages.
+    """Build the trailing system message with the facts that change per message.
 
     Claude reads the prompt in the order tools, system prompt, then
     messages, and the prompt cache only reuses a start that is identical
     to the one before. A fact that changes on every message would make
     every cache read miss if it sat in the system prompt, so it is sent
     here, after the cached part. The message states the current time, the
-    plan's name when the session has a plan (a rename changes it), and the rule
-    to name the session while it is still called `New Session` (it disappears
-    after the first exchange). The plan's stage is not stated, because
-    `get_shoot_schedule` and `get_shoot_location` report the current one.
+    plan's name when the session has a plan (a rename changes it), and the
+    rule to name the session while it is still called `New Session` (it
+    disappears after the first exchange). The plan's stage is not stated,
+    because `get_shoot_schedule` and `get_shoot_location` report the current
+    one.
 
     Args:
-        current_time_line: The sentence from `BaseService._build_current_time_line`.
+        current_time_line: The sentence from
+            `BaseService._build_current_time_line`.
         plan_name: The plan's name, or None for a session with no plan.
-        session_is_still_unnamed: True while the session is called `New Session`.
+        session_is_still_unnamed: True while the session is called
+            `New Session`.
 
     Returns:
         The text of the trailing system message, one line per fact.

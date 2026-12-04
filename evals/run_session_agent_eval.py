@@ -10,10 +10,12 @@ description or schema, or the model id.
 Each run goes through the production code path: `run_tool_loop` from
 `backend/agent/session_tool_loop.py`, the system prompt from
 `build_session_system_prompt`, and the tool list from
-`ToolRegistryService.start_session_turn`. Two things are replaced. Each tool's
-handler returns the canned result from `evals/session_agent_cases.py`, and the
-turns are kept in memory (`InMemoryTurnStore`) instead of Postgres. So the eval
-measures what Claude decides, not what the tools do.
+`ToolRegistryService.start_session_turn`, whose handlers also run, so every
+tool result is the text production writes. Only the database is replaced:
+`evals/session_agent_stand_in_services.py` answers the reads with the fixed
+plan of `evals/session_agent_plan_data.py`, stores nothing, and keeps the turns
+on the in-memory session. So the eval measures what Claude decides, not what
+the tools store.
 
 Grading:
 
@@ -33,45 +35,41 @@ import argparse
 import dataclasses
 import json
 import sys
-from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 from typing import cast
 from uuid import uuid4
 
-from pydantic import BaseModel
-
 from backend.agent.agent_config_service import AgentSettingsService
 from backend.agent.agent_service import AgentService, AgentSession, message_text
-from backend.agent.agent_tools.tool_registry_service import (
-    SessionTool,
-    ToolRegistryService,
-)
+from backend.agent.agent_tools.tool_registry_service import SessionTool
 from backend.agent.session_tool_loop import run_tool_loop
 from backend.base_service import CURRENT_TIME_LINE
 from backend.bin.db_service import DbService
 from backend.bin.session_service import (
+    ADD_GEAR_OPENING_QUESTION,
+    ADD_GEAR_REQUEST_TEXT,
     build_session_system_prompt,
     build_trailing_system_message,
 )
-from backend.place.place_resolution_service import PlaceResolutionService
-from backend.plan.plan_gear_service import PlanGearService
-from backend.plan.plan_reference_service import PlanReferenceService
-from backend.plan.plan_service import PlanService
-from backend.plan.shot_service import ShotService
-from backend.plan.timeline_service import TimelineService
 from backend.schemas.agent_archetype_models import AgentArchetype
 from backend.user.agent_archetype_service import build_agent_voice_instruction
-from backend.user.gear_service import GearService
 from evals.session_agent_cases import (
-    DEFAULT_CANNED_TOOL_RESULTS,
     EVAL_CURRENT_TIME_TEXT,
-    EVAL_PLAN_NAME,
     SESSION_AGENT_EVAL_CASES,
     RecordedToolCall,
     SessionAgentEvalCase,
     SessionAgentRun,
+)
+from evals.session_agent_plan_data import (
+    EVAL_PERSON_ID,
+    EVAL_PLAN_ID,
+    EVAL_PLAN_NAME,
+)
+from evals.session_agent_stand_in_services import (
+    EvalDbService,
+    build_eval_tool_registry_service,
 )
 
 BASELINE_PATH = Path(__file__).with_name("session_agent_baseline.json")
@@ -97,96 +95,61 @@ EVAL_AGENT_ARCHETYPE = AgentArchetype(
 )
 
 
-class InMemoryTurnStore:
-    """Stand in for `DbService` so `AgentService` can store turns without Postgres.
+def build_eval_session_tools(
+    *, eval_case: SessionAgentEvalCase
+) -> list[SessionTool]:
+    """Return the production tool list of one run, bound to the eval plan.
 
-    `AgentService.append_message` writes every turn with
-    `planner.insert_message` and ignores the row it gets back. The turns the
-    next call replays are on the `AgentSession`, so this store does not keep
-    them. Any other stored function means the eval reached code it should not,
-    so it raises.
-    """
-
-    def call_sp_one(
-        self, *, sp_name: str, parameters: dict[str, object], row_model: type[BaseModel]
-    ) -> None:
-        """Accept a turn write and return nothing.
-
-        Args:
-            sp_name: The stored function the service called.
-            parameters: Its arguments. Unused.
-            row_model: The row type the service expects. Unused.
-
-        Raises:
-            RuntimeError: The stored function is not `planner.insert_message`.
-        """
-        del parameters, row_model
-        if sp_name != "planner.insert_message":
-            raise RuntimeError(f"The eval does not support {sp_name}.")
-
-
-def build_canned_session_tools(*, eval_case: SessionAgentEvalCase) -> list[SessionTool]:
-    """Return the production tool list with every handler replaced by its canned result.
-
-    `ToolRegistryService` only binds its collaborators into the handlers when
-    it builds the list, so placeholder collaborators are enough: no handler
-    that would use them is ever called. The names, descriptions, schemas, and
-    flags stay exactly as production sends them.
+    The registry is built for each run, so one run's work left on its
+    `SessionTurnTools` never reaches another run. A session that already has
+    a name gets a `set_session_name` that refuses, as in production.
 
     Args:
-        eval_case: The case whose canned results the handlers return.
+        eval_case: The case, for whether the session has a plan and has a
+            name, and for the stand-ins' switches.
 
     Returns:
-        The tools in production order, each answering with fixed text.
+        The tools in production order, with their real handlers.
     """
-    placeholder = object()
-    tool_registry_service = ToolRegistryService(
-        plan_service=cast(PlanService, placeholder),
-        gear_service=cast(GearService, placeholder),
-        plan_gear_service=cast(PlanGearService, placeholder),
-        shot_service=cast(ShotService, placeholder),
-        plan_reference_service=cast(PlanReferenceService, placeholder),
-        timeline_service=cast(TimelineService, placeholder),
-        db_service=cast(DbService, placeholder),
-        agent_service=cast(AgentService, placeholder),
-        place_resolution_service=cast(PlaceResolutionService, placeholder),
+    tool_registry_service = build_eval_tool_registry_service(
+        plan_search_rows=eval_case.plan_search_rows,
+        schedule_change_refusal=eval_case.schedule_change_refusal,
+        session_has_cards=eval_case.session_has_location_cards,
     )
     session_turn_tools = tool_registry_service.start_session_turn(
-        person_id=uuid4(),
+        person_id=EVAL_PERSON_ID,
         session_id=uuid4(),
-        plan_id=uuid4() if eval_case.session_has_plan else None,
-        session_is_still_unnamed=not eval_case.earlier_turns,
+        plan_id=EVAL_PLAN_ID if eval_case.session_has_plan else None,
+        session_is_still_unnamed=eval_case.session_is_still_unnamed(),
     )
-    canned_tool_results = {
-        **DEFAULT_CANNED_TOOL_RESULTS,
-        **eval_case.canned_tool_results,
-    }
-    canned_session_tools: list[SessionTool] = []
-    for session_tool in session_turn_tools.session_tools:
-        canned_handler = _build_canned_handler(
-            canned_result_text=canned_tool_results[session_tool.name]
-        )
-        canned_session_tools.append(
-            dataclasses.replace(session_tool, handler=canned_handler)
-        )
-    return canned_session_tools
+    return session_turn_tools.session_tools
 
 
-def _build_canned_handler(*, canned_result_text: str) -> Callable[..., str]:
-    """Return a tool handler that ignores its input and returns the canned text.
+def _append_add_gear_opening_turns(
+    *, agent_service: AgentService, agent_session: AgentSession
+) -> None:
+    """Store the two turns the Gear screen's Add Item session starts with.
+
+    `SessionService.start_add_gear_session` stores the same two texts: a
+    hidden request and the visible question, so the eval sends Claude the
+    session production sends.
 
     Args:
-        canned_result_text: The text the tool answers with.
-
-    Returns:
-        A handler with the signature `run_tool_loop` calls.
+        agent_service: Stores the turns on the session.
+        agent_session: The run's session, still empty.
     """
-
-    def answer_with_canned_text(*, tool_input: BaseModel) -> str:
-        del tool_input
-        return canned_result_text
-
-    return answer_with_canned_text
+    agent_service.append_message(
+        session=agent_session,
+        role="user",
+        is_visible_to_user=False,
+        content=ADD_GEAR_REQUEST_TEXT,
+    )
+    agent_service.append_message(
+        session=agent_session,
+        role="assistant",
+        is_visible_to_user=True,
+        content=ADD_GEAR_OPENING_QUESTION,
+    )
 
 
 def run_case_once(
@@ -202,6 +165,10 @@ def run_case_once(
         The tool calls and the final reply of this run.
     """
     agent_session = AgentSession(session_id=uuid4())
+    if eval_case.starts_from_add_gear_button:
+        _append_add_gear_opening_turns(
+            agent_service=agent_service, agent_session=agent_session
+        )
     for earlier_role, earlier_text in eval_case.earlier_turns:
         agent_service.append_message(
             session=agent_session,
@@ -227,13 +194,13 @@ def run_case_once(
             current_time_text=EVAL_CURRENT_TIME_TEXT
         ),
         plan_name=EVAL_PLAN_NAME if eval_case.session_has_plan else None,
-        session_is_still_unnamed=not eval_case.earlier_turns,
+        session_is_still_unnamed=eval_case.session_is_still_unnamed(),
     )
     run_tool_loop(
         agent_service=agent_service,
         session=agent_session,
         system=system_prompt,
-        session_tools=build_canned_session_tools(eval_case=eval_case),
+        session_tools=build_eval_session_tools(eval_case=eval_case),
         trailing_system_message=trailing_system_message,
     )
     return extract_session_agent_run(messages=agent_session.messages)
@@ -557,7 +524,7 @@ def main() -> int:
             for eval_case in SESSION_AGENT_EVAL_CASES
             if eval_case.case_id in command_line_options.case_ids
         ]
-    agent_service = AgentService(db_service=cast(DbService, InMemoryTurnStore()))
+    agent_service = AgentService(db_service=cast(DbService, EvalDbService()))
     print(
         f"Running {len(selected_cases)} cases, {command_line_options.runs} runs each. "
         "The report prints when every case is done.",
