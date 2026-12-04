@@ -6,7 +6,7 @@ The full text of every rule, with GOOD and BAD examples, is in `.cursor/rules/<n
 
 | When you | Read first |
 | --- | --- |
-| write or change Python | `explain-in-docstrings`, `google-style-docstrings`, `explicit-names`, `keyword-arguments`, `junior-readable-code`, `service-classes` |
+| write or change Python | `explain-in-docstrings`, `google-style-docstrings`, `explicit-names`, `keyword-arguments`, `junior-readable-code`, `service-classes`, `python-line-length` |
 | fix a bug or change behavior | `root-cause-fixes`, `investigate-before-changing` |
 | write any reply | `junior-explanations` |
 | touch `frontend/**/*.{ts,tsx,css}` | `frontend-design-guidelines`, `frontend-api-data`, `frontend-type-scale`, `frontend-theme-tokens`, `frontend-truncated-text`, `frontend-layout-grid` |
@@ -32,6 +32,8 @@ The full text of every rule, with GOOD and BAD examples, is in `.cursor/rules/<n
 - One function, one job you can name in a sentence. Use a straight sequence with named intermediate values, and at most about two levels of branching (deeper becomes its own function).
 - Expand nested comprehensions, stacked ternaries, and one-line chains into named steps. A filter, a sort, or a "most recent" choice gets its own named step.
 - Add a helper only when the same steps appear more than once and the helper's name says the action.
+
+**Line length.** Every line in a `.py` file, including docstrings and comments, is 80 characters or fewer. Break long calls one keyword argument per line with a trailing comma, never with a backslash, and never shorten a name to fit. Shorten only lines you touch.
 
 **Classes.**
 - Start with module-level functions. Use a class only for state shared between calls, collaborators injected once and reused, or an object built once and called many times.
