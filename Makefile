@@ -31,7 +31,7 @@
 # catalog. Leaving a schema off the list would wipe
 # the history table and leave the old rows in that schema in place.
 
-.PHONY: be stopbe migrate testdata dbrefresh fe appup appdown chromium
+.PHONY: be stopbe migrate testdata dbrefresh fe appup appdown chromium eval
 
 be:
 	docker compose up -d postgres
@@ -108,3 +108,11 @@ appdown:
 # route answers 503 with this command in its message.
 chromium:
 	uv run playwright install chromium
+
+# The session agent eval: sends each case in evals/session_agent_cases.py to
+# the real model on Bedrock 3 times and grades the tool calls and replies.
+# It costs money, so it is not part of pytest. Run it after changing a system
+# prompt, a tool, or BEDROCK_MODEL_ID. Pass options with ARGS, for example
+# `make eval ARGS="--save-baseline"` or `make eval ARGS="--case plan_city_change"`.
+eval:
+	uv run python -m evals.run_session_agent_eval $(ARGS)

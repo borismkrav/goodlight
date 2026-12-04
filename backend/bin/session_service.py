@@ -588,13 +588,13 @@ class SessionService(BaseService):
         run_tool_loop(
             agent_service=self._agent_service,
             session=agent_session,
-            trailing_system_message=self._build_trailing_system_message(
-                plan=plan,
-                client_clock=client_clock,
+            trailing_system_message=build_trailing_system_message(
+                current_time_line=self._build_current_time_line(client_clock=client_clock),
+                plan_name=None if plan is None else plan.plan_name,
                 session_is_still_unnamed=session_is_still_unnamed,
             ),
-            system=self._build_system_prompt(
-                plan=plan,
+            system=build_session_system_prompt(
+                session_has_plan=plan is not None,
                 agent_voice_instruction=build_agent_voice_instruction(
                     agent_name=person_agent_archetype.agent_name,
                     agent_archetype=person_agent_archetype,
@@ -636,74 +636,74 @@ class SessionService(BaseService):
                 return True
         return False
 
-    def _build_system_prompt(
-        self,
-        *,
-        plan: Plan | None,
-        agent_voice_instruction: str,
-    ) -> str:
-        """Build the system prompt for one message: the plan prompt when there is a plan, else the no-plan prompt.
+def build_session_system_prompt(
+    *,
+    session_has_plan: bool,
+    agent_voice_instruction: str,
+) -> str:
+    """Build the system prompt for one message: the plan prompt when there is a plan, else the no-plan prompt.
 
-        Only text that stays the same from one message to the next goes in the
-        prompt: the rules and the agent's name and voice. Everything else is
-        behind a tool, because the prompt is sent with every message and a long
-        one costs tokens each time. What changes between messages (the time,
-        the plan's name, the session's missing name) is not here. It is sent as a
-        trailing system message (`_build_trailing_system_message`), so the
-        prompt can be read from the prompt cache on the next message.
+    Only text that stays the same from one message to the next goes in the
+    prompt: the rules and the agent's name and voice. Everything else is
+    behind a tool, because the prompt is sent with every message and a long
+    one costs tokens each time. What changes between messages (the time,
+    the plan's name, the session's missing name) is not here. It is sent as a
+    trailing system message (`build_trailing_system_message`), so the
+    prompt can be read from the prompt cache on the next message. It is a
+    module function, not a method, so the session agent eval in `evals/`
+    sends exactly the prompt production sends.
 
-        Args:
-            plan: The session's plan, or None for a session with no plan.
-            agent_voice_instruction: The sentence from
-                `build_agent_voice_instruction` for the person's agent name
-                and personality.
+    Args:
+        session_has_plan: True when the session belongs to a plan.
+        agent_voice_instruction: The sentence from
+            `build_agent_voice_instruction` for the person's agent name
+            and personality.
 
-        Returns:
-            The system prompt for this message.
-        """
-        if plan is None:
-            return NO_PLAN_SYSTEM_PROMPT.format(
-                agent_voice_instruction=agent_voice_instruction,
-            )
-        return PLAN_SYSTEM_PROMPT.format(
+    Returns:
+        The system prompt for this message.
+    """
+    if not session_has_plan:
+        return NO_PLAN_SYSTEM_PROMPT.format(
             agent_voice_instruction=agent_voice_instruction,
-            field_guide=SHOOT_SCHEDULE_FIELD_GUIDE,
         )
+    return PLAN_SYSTEM_PROMPT.format(
+        agent_voice_instruction=agent_voice_instruction,
+        field_guide=SHOOT_SCHEDULE_FIELD_GUIDE,
+    )
 
-    def _build_trailing_system_message(
-        self,
-        *,
-        plan: Plan | None,
-        client_clock: ClientClock | None,
-        session_is_still_unnamed: bool,
-    ) -> str:
-        """Build the system message sent after the last turn, with the facts that change between messages.
 
-        Claude reads the prompt in the order tools, system prompt, then
-        messages, and the prompt cache only reuses a start that is identical
-        to the one before. A fact that changes on every message would make
-        every cache read miss if it sat in the system prompt, so it is sent
-        here, after the cached part. The message states the current time, the
-        plan's name when the session has a plan (a rename changes it), and the rule
-        to name the session while it is still called `New Session` (it disappears
-        after the first exchange). The plan's stage is not stated, because
-        `get_shoot_schedule` and `get_shoot_location` report the current one.
+def build_trailing_system_message(
+    *,
+    current_time_line: str,
+    plan_name: str | None,
+    session_is_still_unnamed: bool,
+) -> str:
+    """Build the system message sent after the last turn, with the facts that change between messages.
 
-        Args:
-            plan: The session's plan, or None for a session with no plan.
-            client_clock: The visitor's time and timezone, or None to state the
-                service clock in UTC.
-            session_is_still_unnamed: True while the session is called `New Session`.
+    Claude reads the prompt in the order tools, system prompt, then
+    messages, and the prompt cache only reuses a start that is identical
+    to the one before. A fact that changes on every message would make
+    every cache read miss if it sat in the system prompt, so it is sent
+    here, after the cached part. The message states the current time, the
+    plan's name when the session has a plan (a rename changes it), and the rule
+    to name the session while it is still called `New Session` (it disappears
+    after the first exchange). The plan's stage is not stated, because
+    `get_shoot_schedule` and `get_shoot_location` report the current one.
 
-        Returns:
-            The text of the trailing system message, one line per fact.
-        """
-        lines = [self._build_current_time_line(client_clock=client_clock)]
-        if plan is not None:
-            lines.append(PLAN_NAME_LINE.format(plan_name=plan.plan_name))
-        if session_is_still_unnamed:
-            lines.append(NAME_THE_SESSION_LINE)
-        return "\n".join(lines)
+    Args:
+        current_time_line: The sentence from `BaseService._build_current_time_line`.
+        plan_name: The plan's name, or None for a session with no plan.
+        session_is_still_unnamed: True while the session is called `New Session`.
+
+    Returns:
+        The text of the trailing system message, one line per fact.
+    """
+    lines = [current_time_line]
+    if plan_name is not None:
+        lines.append(PLAN_NAME_LINE.format(plan_name=plan_name))
+    if session_is_still_unnamed:
+        lines.append(NAME_THE_SESSION_LINE)
+    return "\n".join(lines)
 
 
 def _keep_sessions_of_filter(
