@@ -380,7 +380,9 @@ def run_and_grade_case(
     """Run one case several times and grade each run.
 
     A run that raises, such as a Bedrock error, counts as a failed run with
-    the error as its reason, so one bad call does not stop the eval.
+    the error as its reason, so one bad call does not stop the eval. A line
+    is printed when the case finishes, because the full report only appears
+    once every case is done.
 
     Args:
         eval_case: The case to run.
@@ -406,9 +408,16 @@ def run_and_grade_case(
                 eval_case=eval_case, session_agent_run=session_agent_run
             )
         )
-    return CaseResult(
+    case_result = CaseResult(
         eval_case=eval_case, failure_reasons_per_run=failure_reasons_per_run
     )
+    # flush=True makes the line appear now, not when the process ends, so a
+    # long eval shows that it is moving.
+    print(
+        f"finished {eval_case.case_id}: {case_result.pass_rate():.0%} of {run_count} runs passed",
+        flush=True,
+    )
+    return case_result
 
 
 def calculate_quality_score_percent(*, case_results: list[CaseResult]) -> float:
@@ -549,6 +558,11 @@ def main() -> int:
             if eval_case.case_id in command_line_options.case_ids
         ]
     agent_service = AgentService(db_service=cast(DbService, InMemoryTurnStore()))
+    print(
+        f"Running {len(selected_cases)} cases, {command_line_options.runs} runs each. "
+        "The report prints when every case is done.",
+        flush=True,
+    )
     with ThreadPoolExecutor(max_workers=PARALLEL_RUN_COUNT) as executor:
         case_results = list(
             executor.map(
